@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { test } from 'node:test';
 
 class Elemento {
   children = [];
@@ -51,7 +52,13 @@ const respuestas = {
   [`/credentials/verify/${id}`]: { valid: true },
   '/security/attack-simulation': simulacion,
 };
+const peticionesPendientes = new Map();
 panel.fetchJSON = async ruta => {
+  if (peticionesPendientes.has(ruta)) {
+    const respuesta = peticionesPendientes.get(ruta);
+    peticionesPendientes.delete(ruta);
+    return respuesta;
+  }
   assert.ok(Object.hasOwn(respuestas, ruta), ruta);
   return { ok: true, data: respuestas[ruta] };
 };
@@ -84,3 +91,102 @@ assert.ok(informe.textContent.includes(simulacion.doble_gasto.description));
 assert.ok(informe.textContent.includes(simulacion.doble_gasto.recommendations[0]));
 assert.match(informe.textContent, /\[NO APLICA\] POW/);
 assert.match(informe.textContent, /Σ RESUMEN \[BAJO\]/);
+
+const idRevocada = 'b'.repeat(32);
+const resultado = document.getElementById('verify-result');
+const activa = { ok: true, data: respuestas[`/credentials/verify/${id}`] };
+const revocada = {
+  ok: true,
+  data: { valid: false, status: 'REVOKED', verdict: 'REVOCADA', reason: 'Revocación sintética' },
+};
+
+function consultar(credencial) {
+  let responder;
+  const respuesta = new Promise(resolve => { responder = resolve; });
+  peticionesPendientes.set(`/credentials/verify/${credencial}`, respuesta);
+  document.getElementById('verify-id').value = credencial;
+  return { finalizada: panel.verifyCredential(), responder };
+}
+
+function comprobarQr(credencial) {
+  const [imagen, leyenda] = document.getElementById('verify-qr').children;
+  assert.equal(imagen.src, `/credentials/${credencial}/qr`);
+  assert.equal(leyenda.children[0].href, `/verify/${credencial}`);
+}
+
+function comprobarRevocada() {
+  comprobarQr(idRevocada);
+  assert.equal(resultado.textContent, '✗ CREDENCIAL REVOCADA\n\nRazón: Revocación sintética');
+}
+
+test('la consulta de otro ID retira el veredicto anterior durante la espera', async () => {
+  document.getElementById('verify-id').value = id;
+  await panel.verifyCredential();
+  assert.match(resultado.textContent, /VÁLIDA Y ACTIVA/);
+
+  const segunda = consultar(idRevocada);
+  comprobarQr(idRevocada);
+  assert.doesNotMatch(resultado.textContent, /VÁLIDA Y ACTIVA/);
+  segunda.responder(revocada);
+  await segunda.finalizada;
+  comprobarRevocada();
+});
+
+test('la respuesta tardía de la credencial válida no reemplaza el veredicto de la revocada', async () => {
+  const primera = consultar(id);
+  const segunda = consultar(idRevocada);
+  segunda.responder(revocada);
+  await segunda.finalizada;
+  comprobarRevocada();
+
+  primera.responder(activa);
+  await primera.finalizada;
+  comprobarRevocada();
+});
+
+test('un error tardío del primer ID no reemplaza el veredicto de la revocada', async () => {
+  const primera = consultar(id);
+  const segunda = consultar(idRevocada);
+  segunda.responder(revocada);
+  await segunda.finalizada;
+  comprobarRevocada();
+
+  primera.responder({ ok: false, data: null });
+  await primera.finalizada;
+  comprobarRevocada();
+});
+
+test('una consulta vacía retira el QR y descarta la respuesta pendiente', async () => {
+  const anterior = consultar(id);
+  document.getElementById('verify-id').value = '  ';
+  await panel.verifyCredential();
+  anterior.responder(activa);
+  await anterior.finalizada;
+  assert.equal(document.getElementById('verify-qr').children.length, 0);
+  assert.equal(resultado.textContent, '');
+});
+
+test('la emisión cambia el QR sin heredar el veredicto de una consulta pendiente', async (t) => {
+  const emitida = 'c'.repeat(32);
+  const anterior = consultar(id);
+  const emision = {
+    '/wallet/generate': { address: 'emisor de prueba' },
+    '/credentials/issuers': {},
+    '/credentials/issue': { credential_id: emitida, private_record: {} },
+  };
+  t.mock.method(panel, 'loadStats', () => {});
+  t.mock.method(panel, 'fetchJSON', async ruta => {
+    assert.ok(Object.hasOwn(emision, ruta), ruta);
+    return { ok: true, data: emision[ruta] };
+  });
+  for (const campo of ['student-addr', 'student-name', 'degree', 'program']) {
+    document.getElementById(campo).value = 'Prueba';
+  }
+  document.getElementById('grade').value = '80';
+  await panel.generateWalletAndIssue();
+  anterior.responder(activa);
+  await anterior.finalizada;
+  assert.equal(document.getElementById('verify-id').value, emitida);
+  comprobarQr(emitida);
+  assert.equal(resultado.textContent, '');
+});

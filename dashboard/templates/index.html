@@ -1051,7 +1051,7 @@ async function generateWalletAndIssue() {
     document.getElementById('private-record-box').style.display = 'block';
     document.getElementById('disc-record').value = JSON.stringify(issued.private_record);
     document.getElementById('verify-id').value = issued.credential_id;
-    showQr(issued.credential_id);
+    seleccionarCredencial(issued.credential_id);
   } else {
     resultEl.style.color = '#f87171';
     resultEl.textContent = '✗ Error: ' + (issued?.detail || 'desconocido');
@@ -1119,12 +1119,25 @@ function showQr(id) {
   box.replaceChildren(image, caption);
 }
 
+let latestCredentialCheck = 0;
+
+function seleccionarCredencial(id) {
+  const el = document.getElementById('verify-result');
+  el.style.color = '';
+  el.textContent = '';
+  if (id) showQr(id);
+  else document.getElementById('verify-qr').replaceChildren();
+  return ++latestCredentialCheck;
+}
+
 async function verifyCredential() {
   const id = document.getElementById('verify-id').value.trim();
+  const check = seleccionarCredencial(id);
   if (!id) return;
-  showQr(id);
-  const { ok, data } = await fetchJSON(`/credentials/verify/${encodeURIComponent(id)}`);
   const el = document.getElementById('verify-result');
+  el.textContent = 'Verificando credencial…';
+  const { ok, data } = await fetchJSON(`/credentials/verify/${encodeURIComponent(id)}`);
+  if (check !== latestCredentialCheck) return;
   if (!ok || !data) { el.style.color='#f87171'; el.textContent='✗ Error de conexión'; return; }
 
   if (data.valid) {

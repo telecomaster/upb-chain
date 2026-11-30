@@ -117,6 +117,9 @@ Flujos de trabajo y orden de dependencias:
     Las consultas y las lecturas de archivos anteriores no modifican el resultado vigente.
 - [x] **P1-3 Verificación por QR.** `GET /credentials/{id}/qr` (PNG) apuntando a una página pública
   `http` de verificación (estado, bloque, confirmaciones, emisor). `qrcode` ya está en requirements.
+  - [x] El veredicto, el QR y el enlace público del dashboard corresponden a la credencial
+    seleccionada. Al emitir otra credencial o enviar una consulta vacía, el panel retira el
+    veredicto anterior y descarta las respuestas pendientes. Una consulta vacía también retira el QR y el enlace.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
   - [x] El detalle de bloques y la lista de transacciones pendientes muestran los campos canónicos de cada transacción como texto del DOM.
