@@ -66,6 +66,7 @@ from blockchain.consensus.termico import FrenoTermico
 from blockchain.consensus.pbft import PBFTConfigError, PBFTReplica, PBFTTransport, ReplicaSet
 from blockchain.core.block import GENESIS_HASH
 from blockchain.contracts.credential import CredentialState, credential_id_of_tx
+from api.openbadge_issuer import build_openbadge_issuer_router
 from blockchain.contracts import vc_export
 from blockchain.contracts import programs
 from blockchain.vm import AsmError, assemble, disassemble
@@ -1767,6 +1768,19 @@ def _estado_publico(node: NodeState, credential_id: str) -> dict:
                                             pending=node.blockchain.pending_dicts())
 
 
+@router.get("/public/credentials/verify/{credential_id}")
+async def verify_credential_public(credential_id: str, node: NodeState = Depends(get_node)):
+    """Proyección de estado para el proxy de verificación externa."""
+    node.counters.inc("verificaciones_locales")
+    estado = _estado_publico(node, credential_id)
+    return {
+        "status": estado["status"],
+        "valid": estado["valid"],
+        "pending_revocation": estado.get("pending_revocation", False),
+        "tx_id": estado.get("tx_id"),
+    }
+
+
 def _url_verificacion(node: NodeState, request: Request, credential_id: str) -> str:
     """URL pública de la página de verificación (PUBLIC_BASE_URL o la del request)."""
     base = node.settings.public_base_url or str(request.base_url)
@@ -2453,6 +2467,7 @@ def create_app(settings: Optional[Settings] = None,
     except Exception:
         pass
     app.include_router(router)
+    app.include_router(build_openbadge_issuer_router(settings))
     return app
 
 

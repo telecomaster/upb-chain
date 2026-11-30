@@ -208,10 +208,17 @@ async def test_revocacion_por_tercero_rechazada_y_por_autoridad_aceptada(client,
 
     r = await _revocar(client, nodo.autoridad, cid, "Fraude comprobado")
     assert r.status_code == 200, r.text
+    ruta_publica = f"/public/credentials/verify/{cid}"
+    pendiente = (await client.get(ruta_publica)).json()
+    assert pendiente["status"] == "CONFIRMED" and pendiente["pending_revocation"] is True
+
     await _minar_api(client)
     v = (await client.get(f"/credentials/verify/{cid}")).json()
     assert v["status"] == "REVOKED"
     assert v["credential"]["revocation_reason"] == "Fraude comprobado"
+    assert (await client.get(ruta_publica)).json() == {
+        "status": "REVOKED", "valid": False, "pending_revocation": False, "tx_id": v["tx_id"],
+    }
 
 
 @pytest.mark.asyncio

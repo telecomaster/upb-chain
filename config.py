@@ -7,10 +7,14 @@ el entorno y ``.env`` (las variables de entorno ganan al ``.env``). Un valor
 inválido (puerto fuera de rango, dificultad negativa...) lanza ``ConfigError``
 con un mensaje en español.
 """
+import json
 import logging
+import re
 from typing import Annotated, List
 
-from pydantic import ValidationError, field_validator, model_validator
+from jwt.algorithms import RSAAlgorithm
+from jwt.exceptions import InvalidKeyError
+from pydantic import HttpUrl, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _NIVELES_LOG = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
@@ -63,6 +67,9 @@ class Settings(BaseSettings):
     # PUBLIC_BASE_URL (o el del request). did:web exige servir /.well-known/did.json por HTTPS
     # en ese dominio; eso lo debe disponer el despliegue (proxy inverso) en la Pi.
     did_web_domain: str = ""
+    openbadge_issuer_base_url: str = ""
+    openbadge_issuer_name: str = ""
+    openbadge_public_jwks: Annotated[dict[str, dict], NoDecode] = {}
     # Llave de los endpoints de administración (P1-9). Vacía = solo peticiones locales.
     admin_api_key: str = ""
     # /metrics (P2-10): False = mismo control que los endpoints de administración;
@@ -245,7 +252,61 @@ class Settings(BaseSettings):
             raise ValueError("no puede estar vacío")
         return v
 
-    @field_validator("public_base_url", "admin_api_key", "did_web_domain")
+    @field_validator("openbadge_issuer_base_url")
+    @classmethod
+    def _origen_openbadge(cls, v: str) -> str:
+        if not v.strip():
+            return ""
+        url = HttpUrl(v)
+        if (url.scheme != "https" or url.path != "/" or url.username is not None
+                or url.password is not None or url.query is not None or url.fragment is not None):
+            raise ValueError("debe ser un origen HTTPS sin ruta, credenciales, consulta ni fragmento")
+        return str(url).rstrip("/")
+
+    @field_validator("openbadge_public_jwks", mode="before")
+    @classmethod
+    def _leer_mapa_jwk(cls, valor):
+        """Admite el objeto ya leído y su representación JSON en el entorno."""
+        if isinstance(valor, str):
+            try:
+                return json.loads(valor)
+            except ValueError:
+                raise ValueError("se requiere un mapa JSON de llaves públicas") from None
+        return valor
+
+    @field_validator("openbadge_public_jwks")
+    @classmethod
+    def _llaves_openbadge(cls, claves: dict[str, dict]) -> dict[str, dict]:
+        publicas = {}
+        for id_clave, jwk in claves.items():
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", id_clave):
+                raise ValueError("el identificador de llave debe usar 1–64 letras ASCII, dígitos, _ o -")
+            if (jwk.keys() - {"kty", "n", "e", "alg", "use", "key_ops"}
+                    or jwk.get("kty") != "RSA" or jwk.get("alg", "RS256") != "RS256"
+                    or jwk.get("use", "sig") != "sig" or jwk.get("key_ops", ["verify"]) != ["verify"]
+                    or not all(isinstance(jwk.get(p), str) and re.fullmatch(r"[A-Za-z0-9_-]+", jwk[p])
+                               for p in ("n", "e"))):
+                raise ValueError("cada llave debe ser una JWK pública RSA para verificar RS256")
+            try:
+                clave = RSAAlgorithm.from_jwk(jwk)
+            except (ValueError, InvalidKeyError, OverflowError):
+                raise ValueError("JWK RSA inválida") from None
+            canonica = RSAAlgorithm.to_jwk(clave, as_dict=True)
+            if clave.key_size < 2048 or any(jwk[p] != canonica[p] for p in ("n", "e")):
+                raise ValueError("la JWK requiere RSA de al menos 2048 bits y parámetros canónicos")
+            publicas[id_clave] = {"kty": "RSA", "n": canonica["n"], "e": canonica["e"]}
+        return publicas
+
+    @model_validator(mode="after")
+    def _perfil_openbadge(self):
+        campos = (self.openbadge_issuer_base_url, self.openbadge_issuer_name,
+                  self.openbadge_public_jwks)
+        if any(campos) and not all(campos):
+            raise ValueError("el perfil Open Badges requiere OPENBADGE_ISSUER_BASE_URL, "
+                             "OPENBADGE_ISSUER_NAME y OPENBADGE_PUBLIC_JWKS")
+        return self
+
+    @field_validator("public_base_url", "admin_api_key", "did_web_domain", "openbadge_issuer_name")
     @classmethod
     def _recortar(cls, v: str) -> str:
         return v.strip()

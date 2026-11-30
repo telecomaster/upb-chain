@@ -50,18 +50,94 @@ institucional. La orden verifica la firma de origen y consulta un nodo de confia
 que la misma transacción sigue vigente. PyJWT firma la nueva credencial como JWS compacto con RS256.
 El emisor entrega el archivo `.jwt` al estudiante; se puede abrir en el visor de 1EdTech.
 
-```powershell
-venv\Scripts\python.exe -m scripts.emitir_openbadge diploma.json diploma.jwt --emisor DIRECCION_UPB --nodo http://127.0.0.1:8000 --base-publica https://credenciales.example --perfil https://credenciales.example/emisores/upb --kid https://credenciales.example/claves/rsa-01.jwk --llave RUTA_AL_PEM
-```
-
 Para uso institucional se publica el perfil y su JWK **pública** en el dominio HTTPS de la
 institución. El parámetro `--kid` identifica esa llave. El visor necesita poder resolverla y
-el empleador debe reconocer el perfil emisor. Si se omite `--kid`, el archivo incluye solo la
-JWK pública en la cabecera, como en la muestra. Esta modalidad permite verificar la firma
-de forma autónoma; la asociación de esa llave con la institución requiere confianza externa.
-El nodo puede ejecutarse en una Raspberry Pi y el emisor firmar en otro equipo. La dirección
-pública de estado debe ser accesible para los empleadores. Los datos académicos exportados
-son título, programa, tipo y fechas; el estudiante queda identificado por su billetera.
+el empleador debe reconocer el perfil emisor. Los datos académicos exportados son título,
+programa, tipo y fechas. El estudiante queda identificado por su billetera.
+
+El laboratorio ejecuta cuatro réplicas PBFT en dos Raspberry Pi. Distribuir las réplicas
+entre cuatro equipos físicos conserva los requisitos de verificación externa: la institución
+debe controlar el dominio HTTPS y autorizar la llave del emisor. La API de los nodos permanece
+en la red de confianza.
+
+### Publicar y comprobar revocación con Bitstring Status List
+
+Desde la raíz del proyecto, inicialice una sola vez el registro privado por lista. Use el mismo
+emisor, perfil y llave al emitir y al refrescar. El perfil, la JWK y la lista deben estar en el
+mismo origen HTTPS. Sirva la salida de `actualizar` como archivo estático en la URL de la lista,
+con `Content-Type: application/vc+jwt` y `Cache-Control: no-store`. Mantenga el registro y la
+llave en el equipo emisor. [Configuración de publicación en Nginx](emisor_openbadge.md).
+
+```powershell
+$identidad = @('--emisor', 'DIRECCION_UPB', '--perfil', 'https://credenciales.example/emisores/upb', '--kid', 'https://credenciales.example/claves/rsa-01.jwk', '--llave', 'RUTA_AL_PEM')
+$registro = 'data/openbadge-estado.sqlite'
+$nodo = 'http://127.0.0.1:8000'
+venv\Scripts\python.exe -m scripts.estado_openbadge $registro @identidad iniciar https://credenciales.example/estado/revocacion.jwt
+venv\Scripts\python.exe -m scripts.emitir_openbadge diploma.json diploma.jwt @identidad --nodo $nodo --registro-estado $registro
+venv\Scripts\python.exe -m scripts.estado_openbadge $registro @identidad actualizar revocacion.jwt --nodo $nodo
+```
+
+Publique la lista antes de entregar el diploma. La lista contiene 131 072 bits y se firma como
+un JWS RS256. SQLite asigna un índice aleatorio persistente por emisión. La lista pública contiene
+los bits comprimidos y omite las direcciones, los motivos de revocación y los datos académicos.
+Conserve una copia de seguridad del registro y nunca reinicialice índices bajo una URL ya
+distribuida. Para emitir con otra llave, mantenga accesibles la llave pública y la lista de
+los diplomas existentes, y use otro registro y URL para las nuevas emisiones.
+
+Vuelva a ejecutar `actualizar` y publique la salida tras una revocación confirmada y antes
+de que venza la lista vigente. La actualización consulta todas las entradas aún vigentes al
+nodo de confianza. Si falta una emisión o falla la consulta, el comando falla y conserva
+la última salida. El bit de una revocación confirmada permanece marcado aunque el nodo
+cambie de rama después. El verificador necesita la lista publicada más reciente para
+detectar una revocación nueva. Cada lista vence a las 24 horas de su firma y una lista anterior
+todavía vigente puede omitir revocaciones posteriores.
+
+Para verificar localmente, descargue la lista vigente y obtenga la JWK pública y el perfil
+por un canal institucional de confianza. Este comando verifica ambas firmas, las vigencias
+y el bit de revocación, sin consultar la API de UPB-Chain.
+
+```powershell
+node scripts/verificar_estado_openbadge.mjs diploma.jwt estado.jwt emisor.jwk https://credenciales.example/emisores/upb https://credenciales.example/claves/rsa-01.jwk
+```
+
+El código de salida es 0 para un índice vigente según la lista presentada, 1 para revocación
+y 2 para verificación fallida. Si no hay una lista vigente y verificable, el estado queda
+desconocido. Esta prueba cubre el perfil de emisión de UPB-Chain.
+
+La prueba de integración emite una credencial sintética, revoca en el nodo y comprueba el
+mismo diploma con las listas de ambos estados. El ensayo opcional ejecuta además
+`checkStatus` de Digital Bazaar 2.0.1 sobre los contenidos ya autenticados con PyJWT.
+Comprueba el enlace, el emisor, el propósito y el bit de la lista. La biblioteca recibe los
+contenidos locales del JWS y su verificación de pruebas Data Integrity se desactiva para este
+ensayo. La prueba no requiere publicar archivos ni enviarlos a un servicio externo.
+
+También se probó el mismo diploma con OpenBadgesLib Verifier 4.6.5. Su función
+`verify_badge` rechazó el archivo `.jwt` directo por formato de entrada. Se usó su
+función `bake_svg` para incorporar el JWT firmado a un SVG. Con la llave pública de
+prueba como ancla de confianza y las listas firmadas suministradas mediante el callback
+de descarga, el verificador aceptó el SVG con la lista vigente y rechazó el mismo SVG
+con la lista posterior a la revocación. El ensayo cubre el motor del verificador; la
+importación en una billetera de usuario y la descarga desde el dominio institucional
+requieren pruebas de extremo a extremo.
+[Versión del verificador ensayada](https://github.com/luisgf/openbadgeslib/blob/37fd11944e076df7da7190e0c72ea23e214e620f/openbadgeslib/verify.py).
+
+```powershell
+$prueba = Join-Path $env:TEMP 'upb-ob3-interoperabilidad'
+npm install --prefix $prueba --ignore-scripts --no-audit --no-fund @digitalbazaar/vc-bitstring-status-list@2.0.1
+$env:UPB_OB3_BITSTRING_MODULE = Join-Path $prueba 'node_modules/@digitalbazaar/vc-bitstring-status-list/lib/index.js'
+venv\Scripts\python.exe -m pytest tests/test_openbadge.py -q
+Remove-Item Env:UPB_OB3_BITSTRING_MODULE
+```
+
+[W3C Bitstring Status List](https://www.w3.org/TR/vc-bitstring-status-list/) ·
+[W3C JOSE y COSE para VC](https://www.w3.org/TR/vc-jose-cose/) ·
+[Guía de certificación de 1EdTech](https://www.imsglobal.org/spec/ob/v3p0/cert/#verification-and-status) ·
+[Implementación de Digital Bazaar](https://github.com/digitalbazaar/vc-bitstring-status-list)
+
+Los diplomas de la muestra histórica usan `--base-publica` para referenciar el estado
+nativo de UPB-Chain. Esa opción sigue disponible para repetir el ensayo original. Si se omite
+`--kid` en ese modo, la cabecera contiene la JWK pública. Un diploma antiguo necesita
+reemitirse para incorporar la entrada de estado W3C.
 
 ### Resultado del ensayo de 1EdTech, 30 de noviembre de 2026
 
@@ -69,7 +145,7 @@ son título, programa, tipo y fechas; el estudiante queda identificado por su bi
 | --- | --- |
 | [Diploma sintético firmado](conformidad_ob3/muestra.jwt) enviado a `OB30Inspector` | `VALID`, 15 comprobaciones ejecutadas, 0 errores, advertencias y excepciones. [Informe original](conformidad_ob3/informe.json). |
 | Mismo JWT con el título del logro alterado y la firma original | `FATAL` en la verificación de la firma RSA. [Informe original](conformidad_ob3/informe_alterada.json). |
-| Revocación | El test local confirma que la herramienta rechaza una nueva exportación tras la revocación. El JWT señala el estado mediante el tipo propio `urn:upb-chain:status`. El informe público no acredita que un visor genérico compruebe ese estado. |
+| Revocación | La muestra histórica señala el estado mediante el tipo propio `urn:upb-chain:status`. El ensayo público cubre esa muestra. La comprobación de Bitstring Status List se ejecutó por separado con las pruebas reproducibles descritas arriba. |
 | Identidad institucional, entrega y certificación formal | Pendientes. Se usaron una llave efímera, un perfil de ejemplo y una billetera sintética. El proceso formal exige acceso organizacional, emisión al destinatario indicado por 1EdTech y las pruebas de intercambio que correspondan al perfil. |
 
 Para repetir el ensayo público desde la raíz del repositorio:
@@ -80,7 +156,8 @@ curl.exe -F "file=@docs/conformidad_ob3/muestra.jwt;type=text/plain" "https://vc
 
 [Especificación de Open Badges](https://standards.1edtech.org/open-badges/specifications/standards/v3p0) ·
 [Verificador público](https://vc.1ed.tech/) ·
-[Pruebas formales de certificación](https://certification.imsglobal.org/certification/verifiable-credentials/org.1edtech.ob.v3p0.testspec/instructions)
+[Pruebas formales de certificación](https://certification.imsglobal.org/certification/verifiable-credentials/org.1edtech.ob.v3p0.testspec/instructions) ·
+[Estado de las evidencias del emisor](conformidad_ob3/emisor.md)
 
 ## did:web de la UPB
 

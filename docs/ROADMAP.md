@@ -223,6 +223,10 @@ Flujos de trabajo y orden de dependencias:
 - [x] **Exportación firmada Open Badges 3.0 (P2-3).** La CLI del emisor firma con PyJWT y RS256.
   Una muestra sin nota pasó el verificador público de 1EdTech; la muestra alterada falló por firma.
   Sigue pendiente la certificación del producto. [Resultados y archivos](credenciales_vc.md).
+- [x] **Publicación y revocación Open Badges (P2-3).** El perfil y las llaves públicas se
+  configuran por emisor. La lista W3C firmada permite comprobar la revocación fuera del nodo.
+  La plantilla HTTPS publica solo las rutas de verificación. La activación institucional requiere
+  un dominio y una llave autorizados. [Guía del emisor](emisor_openbadge.md).
 
 | Usuario | Tras P0 | Tras P1 | Tras P2 |
 | --- | --- | --- | --- |

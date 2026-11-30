@@ -1,6 +1,11 @@
 """Emisión de un diploma sintético con el flujo público del nodo y firma Open Badges."""
 import base64
+import gzip
 import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -8,7 +13,7 @@ import jwt
 import pytest
 
 from blockchain.core.wallet import Wallet
-from scripts import emitir_openbadge
+from scripts import emitir_openbadge, estado_openbadge
 from tests.test_credentials_chain import _datos, _emitir, _minar_api, _registrar, _revocar, client, nodo
 
 
@@ -69,3 +74,129 @@ async def test_diploma_ob3(client, nodo, tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="1"):
         emitir_openbadge.main(args)
     assert not (tmp_path / "revocada.jwt").exists()
+
+
+@pytest.mark.integration
+async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
+    emisor, estudiante = Wallet.generate(), Wallet.generate()
+    await _registrar(client, emisor)
+    respuesta = await _emitir(client, emisor, estudiante, _datos(expiry_date="2099-04-01"))
+    cid = respuesta.json()["credential_id"]
+    await _minar_api(client)
+    diploma = tmp_path / "diploma.json"
+    diploma.write_text((await client.get(f"/credentials/{cid}/diploma")).text, encoding="utf-8")
+    estado_emision = (await client.get(f"/credentials/verify/{cid}")).json()
+    ruta_resumen = f"/credentials/issuer/{emisor.address}"
+    historial = (await client.get(ruta_resumen)).json()
+    llave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = tmp_path / "emisor.pem"
+    pem.write_bytes(llave.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption()))
+    jwk = tmp_path / "emisor.jwk"
+    jwk.write_text(jwt.algorithms.RSAAlgorithm.to_jwk(llave.public_key()), encoding="utf-8")
+    registro, lista, jwt_diploma = (tmp_path / nombre for nombre in ("indices.sqlite", "estado.jwt", "diploma.jwt"))
+    perfil, kid = "https://upb.example/perfil", "https://upb.example/llave"
+    url_lista = "https://upb.example/estado"
+    comunes = ["--emisor", emisor.address, "--perfil", perfil, "--kid", kid, "--llave", str(pem)]
+    args_estado = [str(registro), *comunes]
+    assert estado_openbadge.main([*args_estado, "iniciar", url_lista]) == 0
+
+    def consultar(ruta):
+        if ruta == f"/credentials/verify/{cid}":
+            return estado_emision
+        assert ruta == ruta_resumen
+        return historial
+
+    for herramienta in (emitir_openbadge, estado_openbadge):
+        monkeypatch.setattr(herramienta, "fetch_http", lambda _: consultar)
+    args_emision = [str(diploma), str(jwt_diploma), *comunes, "--nodo", "http://127.0.0.1",
+                    "--registro-estado", str(registro)]
+    args_actualizar = [*args_estado, "actualizar", str(lista), "--nodo", "http://127.0.0.1"]
+    assert emitir_openbadge.main(args_emision) == 0
+    token_original = jwt_diploma.read_text(encoding="utf-8")
+    assert jwt.get_unverified_header(token_original)["typ"] == "JWT"
+    claims = jwt.decode(token_original, llave.public_key(), algorithms=["RS256"])
+    entrada = claims["credentialStatus"]
+    assert entrada["statusListCredential"] == url_lista
+    assert emitir_openbadge.main([args_emision[0], str(tmp_path / "reemitido.jwt"), *args_emision[2:]]) == 0
+    assert (tmp_path / "reemitido.jwt").read_text(encoding="utf-8") == token_original
+    node = shutil.which("node")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "verificar_estado_openbadge.mjs"
+
+    def verificar(codigo, texto):
+        if node:
+            resultado = subprocess.run([node, str(script), str(jwt_diploma), str(lista),
+                                        str(jwk), perfil, kid], capture_output=True, text=True,
+                                       encoding="utf-8", timeout=10)
+            assert resultado.returncode == codigo, resultado.stderr
+            assert texto in resultado.stdout + resultado.stderr
+
+    def lista_firmada(revocada):
+        assert estado_openbadge.main(args_actualizar) == 0
+        token_lista = lista.read_text(encoding="utf-8")
+        assert jwt.get_unverified_header(token_lista)["typ"] == "vc+jwt"
+        datos = jwt.decode(token_lista, llave.public_key(), algorithms=["RS256"])
+        assert datos["id"] == url_lista and datos["issuer"] == perfil
+        assert cid not in json.dumps(datos) and estudiante.address not in json.dumps(datos)
+        codificado = datos["credentialSubject"]["encodedList"]
+        bits = gzip.decompress(base64.urlsafe_b64decode(codificado[1:] + "==="))
+        assert len(bits) == 16384
+        assert int.from_bytes(bits).bit_count() == int(revocada)
+        modulo = os.environ.get("UPB_OB3_BITSTRING_MODULE")
+        if modulo:
+            evaluacion = """
+            import assert from "node:assert/strict";
+            const [modulo, vc, lista, revocada] = process.argv.slice(1);
+            const {checkStatus} = await import(modulo);
+            const credencial = JSON.parse(vc);
+            const estado = JSON.parse(lista);
+            const resultado = await checkStatus({
+                credential: credencial,
+                documentLoader: async url => {
+                    assert.equal(url, estado.id);
+                    return {document: estado};
+                },
+                verifyBitstringStatusListCredential: false
+            });
+            assert.equal(resultado.verified, true, resultado.error?.message);
+            assert.equal(resultado.results[0].status, revocada === "True");
+            console.log(revocada === "True" ? "revocada" : "vigente");
+            """
+            resultado = subprocess.run([node, "--input-type=module", "-e", evaluacion,
+                                        Path(modulo).resolve().as_uri(), json.dumps(claims),
+                                        json.dumps(datos), str(revocada)], capture_output=True, text=True,
+                                       encoding="utf-8", timeout=10)
+            assert resultado.returncode == 0, resultado.stderr
+            assert resultado.stdout.strip() == ("revocada" if revocada else "vigente")
+        return datos
+
+    lista_firmada(False)
+    verificar(0, "VIGENTE")
+    estado_previo = lista.read_bytes()
+    monkeypatch.setattr(estado_openbadge, "fetch_http",
+                        lambda _: lambda ruta: {"issuer_address": emisor.address, "credentials": []})
+    with pytest.raises(SystemExit, match="1"):
+        estado_openbadge.main(args_actualizar)
+    assert lista.read_bytes() == estado_previo
+    monkeypatch.setattr(estado_openbadge, "fetch_http", lambda _: consultar)
+    await _revocar(client, emisor, cid)
+    historial = (await client.get(ruta_resumen)).json()
+    lista_firmada(False)
+    verificar(0, "VIGENTE")
+    await _minar_api(client)
+    historial = (await client.get(ruta_resumen)).json()
+    lista_firmada(True)
+    verificar(1, "REVOCADA")
+    assert jwt_diploma.read_text(encoding="utf-8") == token_original
+    historial["credentials"][0]["status"] = "CONFIRMED"
+    datos = lista_firmada(True)
+    verificar(1, "REVOCADA")
+    datos["exp"] = 1
+    datos["validUntil"] = "1970-01-01T00:00:01Z"
+    expirada = jwt.encode(datos, llave, algorithm="RS256", headers={"kid": kid, "typ": "vc+jwt"})
+    lista.write_text(expirada, encoding="utf-8")
+    verificar(2, "Fuera del intervalo")
+    cabecera, _, firma = expirada.split(".")
+    _, carga, _ = token_original.split(".")
+    lista.write_text(f"{cabecera}.{carga}.{firma}", encoding="utf-8")
+    verificar(2, "Firma RSA inv")
