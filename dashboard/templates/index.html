@@ -266,7 +266,22 @@
       from { opacity: 0; transform: translateY(-10px); }
       to   { opacity: 1; transform: translateY(0); }
     }
-    .tx-feed-item { animation: slideInTx .35s ease-out; }
+    .tx-feed-item {
+      animation: slideInTx .35s ease-out;
+      display:flex; align-items:center; justify-content:space-between; gap:8px;
+      background:var(--upb-dark); border:1px solid var(--upb-border);
+      border-left:3px solid var(--tx-color); border-radius:6px; padding:8px 12px;
+    }
+    .tx-feed-item > div, .block-tx { display:flex; align-items:center; gap:8px; }
+    .tx-feed-item .hash-mono { font-size:10px; }
+    .tx-kind { color:var(--tx-color); font-size:10px; font-weight:700; white-space:nowrap; }
+    .tx-age { font-size:9px; color:var(--upb-muted); white-space:nowrap; }
+    .tx-empty { color:var(--upb-muted); text-align:center; padding:30px 0; }
+    .block-detail-grid { display:grid; grid-template-columns:140px 1fr; gap:8px 14px; align-items:start; }
+    .block-detail-label { font-size:10px; color:var(--upb-muted); }
+    .block-detail-grid .hash-mono { overflow-wrap:anywhere; }
+    .block-tx { padding:2px 0; }
+    .block-tx .tx-kind { min-width:140px; }
 
     /* ── Block Detail expand ────────────────────────────── */
     .block-detail-content {
@@ -1451,54 +1466,48 @@ const TX_COLORS = {
 };
 let _lastTxSet = new Set();
 
+function panelElement(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function txKind(tx) {
+  const type = typeof tx.type === 'string' ? tx.type : 'UNKNOWN';
+  const color = Object.hasOwn(TX_COLORS, type) ? TX_COLORS[type] : '#7A95C4';
+  return { label: type.replace(/_/g, ' '), color };
+}
+
 async function loadPendingTransactions() {
   const { ok, data } = await fetchJSON('/transactions/pending');
   const feed = document.getElementById('tx-feed');
   if (!ok || !data) return;
 
-  const txs = Array.isArray(data)
-    ? data
-    : (data.transactions ?? data.pending ?? []);
-
+  const txs = Array.isArray(data) ? data : (data.transactions ?? data.pending ?? []);
   if (!txs.length) {
-    if (!_lastTxSet.size) {
-      feed.innerHTML = '<div style="color:var(--upb-muted);font-size:11px;text-align:center;padding:30px 0;">No hay transacciones pendientes</div>';
-    }
+    _lastTxSet.clear();
+    feed.replaceChildren(panelElement('div', 'tx-empty', 'No hay transacciones pendientes'));
     return;
   }
-
   const recent = txs.slice(-5).reverse();
-  const ids = recent.map(t => t.tx_id || t.id || JSON.stringify(t).slice(0, 40));
-  const newSet = new Set(ids);
+  const ids = recent.map(tx => tx.tx_id);
+  if (ids.length === _lastTxSet.size && ids.every(id => _lastTxSet.has(id))) return;
+  _lastTxSet = new Set(ids);
 
-  if (ids.every(id => _lastTxSet.has(id)) && feed.children.length > 1) return;
-  _lastTxSet = newSet;
-
-  feed.innerHTML = recent.map(function(tx) {
-    const type   = tx.transaction_type || tx.type || 'UNKNOWN';
-    const color  = TX_COLORS[type] || '#7A95C4';
-    const sender = truncate(tx.sender || tx.from_address || tx.issuer_address || '—', 12);
-    const ts     = tx.timestamp ? relativeTime(tx.timestamp) : '—';
-    const txId   = truncate(tx.tx_id || tx.id || '—', 14);
-
-    return '<div class="tx-feed-item" style="' +
-      'background:var(--upb-dark);' +
-      'border:1px solid var(--upb-border);' +
-      'border-left:3px solid ' + color + ';' +
-      'border-radius:6px;padding:8px 12px;' +
-      'display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
-      '<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">' +
-        '<span style="color:' + color + ';font-size:10px;font-weight:700;white-space:nowrap;letter-spacing:.5px;">' +
-          type.replace(/_/g, ' ') + '</span>' +
-        '<span style="font-family:\'Courier New\',monospace;font-size:10px;color:var(--upb-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
-          sender + '</span>' +
-      '</div>' +
-      '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
-        '<span style="font-family:\'Courier New\',monospace;font-size:9px;color:var(--upb-muted);">' + txId + '</span>' +
-        '<span style="font-size:9px;color:var(--upb-muted);white-space:nowrap;">' + ts + '</span>' +
-      '</div>' +
-    '</div>';
-  }).join('');
+  feed.replaceChildren(...recent.map(tx => {
+    const kind = txKind(tx);
+    const item = panelElement('div', 'tx-feed-item');
+    item.style.setProperty('--tx-color', kind.color);
+    const left = panelElement('div');
+    left.append(panelElement('span', 'tx-kind', kind.label),
+                panelElement('span', 'hash-mono', truncate(tx.sender, 12)));
+    const right = panelElement('div');
+    right.append(panelElement('span', 'hash-mono', truncate(tx.tx_id, 14)),
+                 panelElement('span', 'tx-age', tx.timestamp ? relativeTime(tx.timestamp) : '—'));
+    item.append(left, right);
+    return item;
+  }));
 }
 
 // ── 4. Métricas de Consenso ───────────────────────────
@@ -1557,58 +1566,49 @@ async function toggleBlockDetail(row, idx) {
 
   const tr = document.createElement('tr');
   tr.id = detailId;
-  tr.innerHTML = '<td colspan="6" style="padding:0 12px 8px;">' +
-    '<div class="block-detail-content" style="color:var(--upb-muted);text-align:center;">' +
-    'Cargando bloque #' + idx + '…</div></td>';
+  const cell = document.createElement('td');
+  cell.colSpan = 6;
+  cell.style.padding = '0 12px 10px';
+  const detail = panelElement('div', 'block-detail-content', 'Cargando bloque #' + idx + '…');
+  cell.append(detail);
+  tr.append(cell);
   row.insertAdjacentElement('afterend', tr);
 
   const { ok, data } = await fetchJSON('/blocks/' + idx);
   if (!ok || !data) {
-    tr.innerHTML = '<td colspan="6" style="padding:0 12px 8px;">' +
-      '<div class="block-detail-content" style="color:#f87171;">' +
-      '✗ No se pudo cargar el bloque #' + idx + '</div></td>';
+    detail.textContent = '✗ No se pudo cargar el bloque #' + idx;
     return;
   }
-
-  const b      = data.block || data;
-  const header = b.header || {};
-  const hash   = b.hash || '—';
-  const merkle = header.merkle_root || '—';
-  const nonce  = header.nonce ?? '—';
-  const miningT = b.mining_time_s ?? header.mining_time ?? null;
-
-  const txRows = (b.transactions || []).map(function(tx) {
-    const type  = tx.transaction_type || tx.type || '—';
-    const color = TX_COLORS[type] || '#7A95C4';
-    const tid   = truncate(tx.tx_id || tx.id || '—', 24);
-    return '<div style="display:flex;gap:10px;align-items:center;padding:2px 0;">' +
-      '<span style="color:' + color + ';font-size:10px;font-weight:600;min-width:140px;">' +
-        type.replace(/_/g, ' ') + '</span>' +
-      '<span class="hash-mono">' + tid + '</span>' +
-    '</div>';
-  }).join('') || '<span style="color:var(--upb-muted)">Sin transacciones en este bloque</span>';
-
-  const safeHash = hash.replace(/['"]/g, '');
-  const miningRow = miningT != null
-    ? '<span style="color:var(--upb-muted);font-size:10px;">Tiempo de minado</span>' +
-      '<span style="font-size:11px;color:#4ade80;">' + parseFloat(miningT).toFixed(3) + ' s</span>'
-    : '';
-
-  tr.innerHTML = '<td colspan="6" style="padding:0 12px 10px;">' +
-    '<div class="block-detail-content">' +
-      '<div style="display:grid;grid-template-columns:140px 1fr;gap:8px 14px;align-items:start;">' +
-        '<span style="color:var(--upb-muted);font-size:10px;padding-top:4px;">Hash completo</span>' +
-        '<span class="copy-hash" title="Clic para copiar" onclick="copyToClipboard(\'' + safeHash + '\',this)">' + hash + '</span>' +
-        '<span style="color:var(--upb-muted);font-size:10px;">Merkle Root</span>' +
-        '<span class="hash-mono" style="word-break:break-all;">' + merkle + '</span>' +
-        '<span style="color:var(--upb-muted);font-size:10px;">Nonce</span>' +
-        '<span style="font-family:\'Courier New\',monospace;font-size:11px;color:var(--upb-gold);">' + nonce + '</span>' +
-        miningRow +
-        '<span style="color:var(--upb-muted);font-size:10px;align-self:start;padding-top:4px;">Transacciones</span>' +
-        '<div style="line-height:1.8;">' + txRows + '</div>' +
-      '</div>' +
-    '</div>' +
-  '</td>';
+  const block = data.block || data;
+  const header = block.header || {};
+  const grid = panelElement('div', 'block-detail-grid');
+  function field(label, element) {
+    grid.append(panelElement('span', 'block-detail-label', label), element);
+  }
+  const hash = block.hash || '—';
+  const copy = panelElement('button', 'copy-hash', hash);
+  copy.type = 'button';
+  copy.title = 'Clic para copiar';
+  copy.addEventListener('click', () => copyToClipboard(hash, copy));
+  field('Hash completo', copy);
+  field('Merkle Root', panelElement('span', 'hash-mono', header.merkle_root || '—'));
+  field('Nonce', panelElement('span', 'hash-mono', header.nonce ?? '—'));
+  const miningTime = block.mining_time_s ?? header.mining_time;
+  if (miningTime != null) {
+    field('Tiempo de minado', panelElement('span', '', Number(miningTime).toFixed(3) + ' s'));
+  }
+  const list = panelElement('div');
+  for (const tx of block.transactions || []) {
+    const kind = txKind(tx);
+    const item = panelElement('div', 'block-tx');
+    item.style.setProperty('--tx-color', kind.color);
+    item.append(panelElement('span', 'tx-kind', kind.label),
+                panelElement('span', 'hash-mono', truncate(tx.tx_id, 24)));
+    list.append(item);
+  }
+  if (!list.children.length) list.textContent = 'Sin transacciones en este bloque';
+  field('Transacciones', list);
+  detail.replaceChildren(grid);
 }
 
 function copyToClipboard(text, el) {

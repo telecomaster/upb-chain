@@ -103,6 +103,7 @@ Flujos de trabajo y orden de dependencias:
   `http` de verificación (estado, bloque, confirmaciones, emisor). `qrcode` ya está en requirements.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
+  - [x] El detalle de bloques y la lista de transacciones pendientes muestran los campos canónicos de cada transacción como texto del DOM.
 - [x] **P1-5 Monitor de seguridad conectado.** Llamar `on_block`, `on_invalid_block`,
   `on_chain_reorg`, `on_unknown_peer`; aplicar (no solo alertar) el límite de 100 TX/min; alertas en
   vivo en el dashboard.
