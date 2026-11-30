@@ -77,7 +77,27 @@ venv\Scripts\python.exe -m scripts.emitir_openbadge diploma.json diploma.jwt @id
 venv\Scripts\python.exe -m scripts.estado_openbadge $registro @identidad actualizar revocacion.jwt --nodo $nodo
 ```
 
-Publique la lista antes de entregar el diploma. La lista contiene 131 072 bits y se firma como
+Publique la lista antes de entregar el diploma. Para entregar el SVG desde la billetera, cree el directorio
+`<DATA_DIR>/openbadges` del nodo que sirve a los estudiantes. Pase ese directorio existente
+como segundo argumento de `scripts.emitir_openbadge` en lugar de `diploma.jwt`. El emisor
+genera `<tx_id>.svg` con el JWT firmado dentro del elemento de credencial OB3. Si firma
+en otro equipo, copie el SVG terminado con ese nombre al directorio del nodo. Repita la
+publicación en cada nodo que atienda billeteras; estos archivos se distribuyen fuera de la cadena.
+En **Billetera → Credenciales** aparece **Descargar Open Badge firmado (SVG)** cuando el
+archivo está disponible. El empleador abre ese mismo SVG y comprueba la lista vigente.
+Una revocación cambia la lista y conserva el diploma que recibió el estudiante.
+El contenido autenticado es el JWT incrustado. El empleador debe abrir la imagen en un
+verificador Open Badges para comprobar su firma, titular y estado.
+
+En el ensayo LAN del 30 de noviembre de 2026 se creó una billetera estudiantil en Chromium
+en el primer equipo. Un emisor de laboratorio firmó un diploma sintético en una cadena
+aislada y la billetera descargó el SVG. En el segundo equipo, OpenBadgesLib 4.6.5 verificó
+el SVG con la llave del perfil obtenida por HTTPS con un certificado de laboratorio de
+confianza. Aceptó el diploma vigente y rechazó el mismo archivo tras confirmar la revocación
+y publicar la nueva lista. En ambos casos consultó la lista por HTTPS. Se comprobó la
+ausencia del nombre y de la nota privados en la imagen y en el contenido firmado.
+
+La lista contiene 131 072 bits y se firma como
 un JWS RS256. SQLite asigna un índice aleatorio persistente por emisión. La lista pública contiene
 los bits comprimidos y omite las direcciones, los motivos de revocación y los datos académicos.
 Conserve una copia de seguridad del registro y nunca reinicialice índices bajo una URL ya

@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, BackgroundTasks, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, FiniteFloat, StrictInt
 
 from config import ConfigError, Settings, load_settings, configure_logging
@@ -67,6 +67,7 @@ from blockchain.consensus.pbft import PBFTConfigError, PBFTReplica, PBFTTranspor
 from blockchain.core.block import GENESIS_HASH
 from blockchain.contracts.credential import CredentialState, credential_id_of_tx
 from api.openbadge_issuer import build_openbadge_issuer_router
+from blockchain.contracts.openbadge_svg import ruta_svg
 from blockchain.contracts import vc_export
 from blockchain.contracts import programs
 from blockchain.vm import AsmError, assemble, disassemble
@@ -1695,6 +1696,20 @@ def _vc_de(node: NodeState, request: Request, credential_id: str, disclosure=Non
                               disclosure=disclosure)
 
 
+@router.get("/credentials/{credential_id}/openbadge.svg")
+async def descargar_openbadge(credential_id: str, node: NodeState = Depends(get_node)):
+    """Entrega el SVG publicado por el emisor para la transacción confirmada de esta cadena."""
+    cred = _credentials(node).get(credential_id)
+    if cred is None:
+        raise HTTPException(404, "Credencial no confirmada")
+    archivo = ruta_svg(node.settings.data_dir, cred.tx_hash)
+    if not archivo.is_file():
+        raise HTTPException(404, "Open Badge pendiente de publicación")
+    return FileResponse(archivo, media_type="image/svg+xml", filename=f"diploma-{credential_id}.svg",
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+                                 "Content-Security-Policy": "default-src 'none'; sandbox"})
+
+
 @router.get("/credentials/{credential_id}/diploma")
 async def descargar_diploma(credential_id: str, node: NodeState = Depends(get_node)):
     """Descarga la emisión firmada con los campos públicos y el compromiso de los privados."""
@@ -1930,7 +1945,10 @@ async def credential_history(credential_id: str, node: NodeState = Depends(get_n
 
 @router.get("/credentials/student/{address}")
 async def get_student_credentials(address: str, node: NodeState = Depends(get_node)):
-    return {"credentials": _credentials(node).get_student_credentials(address)}
+    credenciales = _credentials(node).get_student_credentials(address)
+    for cred in credenciales:
+        cred["openbadge_available"] = ruta_svg(node.settings.data_dir, cred["tx_hash"]).is_file()
+    return {"credentials": credenciales}
 
 
 @router.get("/credentials/search")

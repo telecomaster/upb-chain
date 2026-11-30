@@ -227,6 +227,8 @@ Flujos de trabajo y orden de dependencias:
   configuran por emisor. La lista W3C firmada permite comprobar la revocación fuera del nodo.
   La plantilla HTTPS publica solo las rutas de verificación. La activación institucional requiere
   un dominio y una llave autorizados. [Guía del emisor](emisor_openbadge.md).
+- [x] **Entrega del Open Badge (P2-3).** La billetera descarga el SVG con el JWT firmado
+  del emisor. El empleador comprueba la revocación sobre el mismo archivo.
 
 | Usuario | Tras P0 | Tras P1 | Tras P2 |
 | --- | --- | --- | --- |

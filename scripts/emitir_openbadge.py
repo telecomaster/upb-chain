@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from blockchain.contracts.vc_export import ACHIEVEMENT_TYPE, CONTEXTO_VC, CONTEXTO_OB3
+from blockchain.contracts.openbadge_svg import publicar_svg
 from scripts.estado_openbadge import asignar
 from scripts.verificar_diploma import objeto_sin_duplicados, verificar_diploma
 from scripts.verificar_vc import fetch_http
@@ -77,7 +78,7 @@ def emitir(diploma, emisor, perfil, base, llave, consultar, *, kid=None, registr
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("diploma", type=Path, help="Archivo firmado descargado desde la billetera")
-    ap.add_argument("salida", type=Path, help="Nuevo archivo .jwt para el estudiante")
+    ap.add_argument("salida", type=Path, help="Nuevo archivo JWT o directorio existente para publicar el SVG")
     ap.add_argument("--emisor", required=True, help="Dirección UPB autorizada de origen")
     ap.add_argument("--perfil", required=True, help="URL HTTPS del perfil institucional del emisor")
     ap.add_argument("--kid", help="URL HTTPS de la JWK pública en el sitio del perfil institucional")
@@ -93,8 +94,11 @@ def main(argv=None):
         llave = serialization.load_pem_private_key(args.llave.read_bytes(), password=None)
         token = emitir(diploma, args.emisor, args.perfil, args.base_publica, llave,
                        fetch_http(args.nodo), kid=args.kid, registro=args.registro_estado)
-        with args.salida.open("x", encoding="utf-8") as salida:
-            salida.write(token)
+        if args.salida.is_dir():
+            publicar_svg(args.salida, diploma, token)
+        else:
+            with args.salida.open("x", encoding="utf-8") as salida:
+                salida.write(token)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         ap.exit(1, f"No se pudo emitir el diploma: {exc}\n")
     return 0

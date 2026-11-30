@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from xml.etree import ElementTree as ET
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -114,6 +115,22 @@ async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
     args_actualizar = [*args_estado, "actualizar", str(lista), "--nodo", "http://127.0.0.1"]
     assert emitir_openbadge.main(args_emision) == 0
     token_original = jwt_diploma.read_text(encoding="utf-8")
+    ruta_svg = f"/credentials/{cid}/openbadge.svg"
+    estudiante_url = f"/credentials/student/{estudiante.address}"
+    assert not (await client.get(estudiante_url)).json()["credentials"][0]["openbadge_available"]
+    assert (await client.get(ruta_svg)).status_code == 404
+    carpeta = Path(nodo.node.settings.data_dir) / "openbadges"
+    carpeta.mkdir()
+    args_svg = [args_emision[0], str(carpeta), *args_emision[2:]]
+    assert emitir_openbadge.main(args_svg) == emitir_openbadge.main(args_svg) == 0
+    assert (await client.get(estudiante_url)).json()["credentials"][0]["openbadge_available"]
+    descarga = await client.get(ruta_svg)
+    assert descarga.status_code == 200 and descarga.headers["content-type"] == "image/svg+xml"
+    assert f'diploma-{cid}.svg' in descarga.headers["content-disposition"]
+    raiz = ET.fromstring(descarga.content)
+    incrustado = raiz.find("{https://purl.imsglobal.org/ob/v3p0}credential")
+    assert incrustado is not None and incrustado.get("verify") == token_original
+    assert "Carla Rojas" not in descarga.text and "grade" not in descarga.text
     assert jwt.get_unverified_header(token_original)["typ"] == "JWT"
     claims = jwt.decode(token_original, llave.public_key(), algorithms=["RS256"])
     entrada = claims["credentialStatus"]

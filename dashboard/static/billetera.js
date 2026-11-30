@@ -104,6 +104,13 @@ async function refrescar() {
     const c = await obtener(`/credentials/student/${direccion}`);
     $('credenciales').replaceChildren(...c.credentials.map((x) => {
       const fila = li(`${x.degree || x.credential_id} (${x.status || ''}) `);
+      if (x.openbadge_available) {
+        const svg = document.createElement('a');
+        svg.href = `/credentials/${encodeURIComponent(x.credential_id)}/openbadge.svg`;
+        svg.download = `diploma-${x.credential_id}.svg`;
+        svg.textContent = 'Descargar Open Badge firmado (SVG)';
+        fila.append(svg, ' · ');
+      }
       const enlace = document.createElement('a');
       enlace.href = `/credentials/${encodeURIComponent(x.credential_id)}/diploma`;
       enlace.textContent = 'Descargar diploma firmado sin nota';
