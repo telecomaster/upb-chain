@@ -29,6 +29,11 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 - [x] **Dashboard.** La tabla de bloques, el QR de credenciales y los resultados de simulaciones construyen elementos del DOM y muestran texto. Las pruebas recorren las tres vistas.
 - [ ] **Anclaje OpenTimestamps.** Restringir calendarios y redirecciones a destinos HTTPS autorizados y verificar la prueba antes de presentar un anclaje como confirmado en Bitcoin.
 - [ ] **Carga y actualización.** Acotar el trabajo concurrente de simulación y analítica, medir la latencia de confirmación bajo carga sostenida en LAN y fijar dependencias reproducibles.
+  - [x] **Arnés local de latencia de confirmación.** `scripts/experiments/latencia_confirmacion.py`
+    usa las rutas de admisión, minado y confirmación de un nodo PoW aislado con votos sintéticos
+    firmados. Compara la mediana y el p95 con y sin consultas concurrentes de analítica.
+    Con el entorno virtual activo, pruebe `python scripts/experiments/latencia_confirmacion.py --bloques 2
+    --tx-por-bloque 2`. Sigue pendiente medir la confirmación sostenida en LAN.
 
 - [x] **Ensayo de recuperación (P2-4).** Ejecutar `python scripts/ensayar_recuperacion.py` con el entorno virtual del proyecto. Migra una copia SQLite sintética con el esquema anterior de anclajes, recupera una foto de altura 2, avanza de 3 a 4 y restaura ambos puntos. Comprueba saldos, nonces, hashes de punta y certificados PBFT. La reversión recupera la base previa y el código actual verifica su historial completo.
 
