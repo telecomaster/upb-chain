@@ -1,8 +1,7 @@
 # Benchmark de hardware (P1-10)
 
-Estado: **las herramientas están listas; las mediciones en Raspberry Pi están pendientes y las
-toma el dueño de las RPi.** Las tablas de la Pi 5 siguen vacías a propósito: no se estiman ni se
-extrapolan desde el portátil.
+Estado: se registraron tres corridas completas en cada una de dos Raspberry Pi 5 el 2026-11-30.
+Los resultados siguientes son mediciones locales en proceso, no una medición de la red LAN.
 
 ## Qué se mide y cómo
 
@@ -70,36 +69,101 @@ que lea la cadena debe arrancar con `MINING_DIFFICULTY` igual a `--bits`. El scr
 venv\Scripts\python.exe -m pytest tests -q --cov
 ```
 
+El 2026-11-30 se ejecutó la suite completa sobre una copia temporal del commit `153a3e4`
+en el equipo A con Python 3.11.2. Pasaron 823 pruebas, con un fallo esperado y una advertencia.
+La cobertura total fue **92,20 %** sobre 8537 sentencias, con 666 sin ejecutar.
+
 Medido en el portátil de desarrollo (2026-11-25, 456 pruebas): **90 % de cobertura total**
 (6068 sentencias). Módulos por debajo de 80 %: `blockchain/consensus/proof_of_work.py` (66 %),
 `security/monitor.py` (70 %) y `security/attacks/eclipse.py` (74 %).
 
-## Resultados en Raspberry Pi 5
+## Resultados controlados en Raspberry Pi 5
 
-**Pendiente: lo mide el dueño de las RPi.**
+El 2026-11-30 se hicieron tres corridas completas en cada equipo, con los servicios del nodo
+detenidos durante cada ventana y restaurados después. Ambos son Raspberry Pi 5 Model B Rev 1.1,
+4 núcleos, Linux 6.12.115 aarch64 y Python 3.11.2. Las corridas comenzaron entre 20:37:02 y
+20:37:39 UTC en A y entre 20:37:00 y 20:37:36 UTC en B. La carga de un minuto al inicio fue
+0,00, 0,28 y 0,44 en cada equipo. `vcgencmd get_throttled` devolvió `0x0` antes y después de
+cada corrida: no se registraron banderas activas ni históricas en esas lecturas. La ventilación
+no está documentada. Las mediciones completas anonimizadas están en
+[rpi5_controlado_2026-11-30.csv](mediciones/rpi5_controlado_2026-11-30.csv).
 
-| Campo | Pi 1 | Pi 2 |
-|---|---|---|
-| Modelo / SO / Python | pendiente | pendiente |
-| Fecha | pendiente | pendiente |
-| Hash rate (H/s) | pendiente | pendiente |
-| TPS total (TX/s) | pendiente | pendiente |
-| TPS firma / admisión / bloques | pendiente | pendiente |
-| TPS PBFT (4 réplicas) total (TX/s) | pendiente | pendiente |
-| TPS PBFT firma / admisión / consenso | pendiente | pendiente |
-| Latencia de commit PBFT por bloque, mediana / p95 (ms) | pendiente | pendiente |
-| Temperatura antes / después (°C) | pendiente | pendiente |
-| RAM total / pico del proceso (MiB) | pendiente | pendiente |
+Cada valor es la mediana de tres corridas, calculada por medida. Cada corrida usa 500 TX en
+10 bloques por consenso, PoW a 4 bits y PBFT con cuatro réplicas en memoria.
 
-Curva dificultad/tiempo (pendiente):
+| Medida | Equipo A | Equipo B |
+|---|---:|---:|
+| Hash rate (H/s) | 109698 | 109808 |
+| PoW total (TX/s) | 199,0 | 200,1 |
+| PoW firma / admisión / bloques (TX/s) | 418,5 / 875,5 / 669,3 | 418,3 / 880,7 / 688,2 |
+| PBFT total (TX/s) | 59,0 | 59,0 |
+| PBFT firma / admisión / consenso (TX/s) | 418,6 / 214,5 / 100,7 | 418,6 / 218,0 / 100,4 |
+| Commit PBFT: mediana / p95 por corrida (ms) | 454,1 / 774,3 | 460,8 / 754,7 |
+| Temperatura inicial / final (°C) | 62,0 / 62,6 | 60,4 / 60,9 |
+| RAM total / pico del proceso (MiB) | 16215,0 / 40,3 | 16219,0 / 40,2 |
 
-| Bits | Tiempo medio (s) Pi 1 | Tiempo medio (s) Pi 2 | Intentos esperados |
-|---:|---|---|---:|
-| 8 | pendiente | pendiente | 256 |
-| 12 | pendiente | pendiente | 4096 |
-| 14 | pendiente | pendiente | 16384 |
-| 16 | pendiente | pendiente | 65536 |
-| 18 | pendiente | pendiente | 262144 |
+El p95 mostrado es la mediana de tres p95, cada uno calculado sobre diez bloques; no es el
+p95 conjunto. La temperatura es puntual y no caracteriza carga sostenida. El ensayo no mide
+latencia ni TPS de una LAN: PBFT usa red en memoria y PoW un solo nodo. Tres corridas no
+establecen intervalos de confianza.
+
+Curva: mediana de los tiempos medios de tres corridas de cinco bloques por punto. Los intentos
+son deterministas y se repiten entre corridas; no son quince muestras independientes.
+
+| Bits | Tiempo medio A (s) | Tiempo medio B (s) | Intentos medios | Intentos esperados |
+|---:|---:|---:|---:|---:|
+| 8 | 0,0007 | 0,0007 | 406 | 256 |
+| 12 | 0,0040 | 0,0041 | 2502 | 4096 |
+| 14 | 0,0337 | 0,0342 | 21091 | 16384 |
+| 16 | 0,0992 | 0,1008 | 62153 | 65536 |
+| 18 | 0,4835 | 0,4863 | 303562 | 262144 |
+
+## Referencia previa en Raspberry Pi 5
+
+Se resumen seis CSV de perfil completo, tres corridas por equipo, del 2026-11-30.
+Las observaciones por corrida están en el [CSV de mediciones](mediciones/rpi5_2026-11-30.csv).
+Ambos equipos
+son Raspberry Pi 5 Model B Rev 1.1, 4 núcleos, Linux 6.12.115 aarch64 y Python 3.11.2.
+Las corridas del equipo A comenzaron entre 19:18:21 y 19:18:59 UTC y las del equipo B entre
+19:55:29 y 19:56:11 UTC. La carga de un minuto registrada al inicio varió entre 1,20 y 1,37
+(A) y entre 0,53 y 1,29 (B). No consta que los servicios estuvieran detenidos ni el estado de
+ventilación, por lo que no se asume un entorno aislado.
+
+Cada celda numérica es la mediana de las tres cifras registradas para esa medida; las medianas
+por fase se calculan independientemente. El perfil usa 500 TX en 10 bloques por consenso, PoW
+con 4 bits y PBFT con cuatro réplicas en memoria.
+
+| Medida | Equipo A | Equipo B |
+|---|---:|---:|
+| Hash rate (H/s) | 111459 | 109316 |
+| PoW total (TX/s) | 200,0 | 201,0 |
+| PoW firma / admisión / bloques (TX/s) | 417,7 / 873,5 / 693,7 | 418,7 / 881,6 / 686,2 |
+| PBFT total (TX/s) | 59,2 | 59,5 |
+| PBFT firma / admisión / consenso (TX/s) | 418,4 / 217,8 / 100,7 | 418,8 / 217,9 / 101,5 |
+| Commit PBFT: mediana / p95 por corrida (ms) | 456,4 / 751,4 | 454,3 / 733,3 |
+| Temperatura inicial / final (°C) | 62,6 / 62,6 | 63,1 / 62,6 |
+| RAM total / pico del proceso (MiB) | 16215,0 / 38,4 | 16219,0 / 38,4 |
+
+La fila de latencia es la mediana de las medianas y la mediana de los p95 de cada corrida;
+no es un percentil calculado sobre todas las observaciones. Los p95 por corrida variaron entre
+728,8 y 1675,3 ms en A y entre 731,5 y 2075,0 ms en B, con solo diez bloques por corrida.
+Las temperaturas son lecturas puntuales, no máximos ni prueba de carga térmica sostenida.
+
+Curva de dificultad: mediana de los tiempos medios de tres corridas, con cinco bloques por punto.
+Los intentos corresponden a las entradas deterministas del ensayo, repetidas entre corridas;
+no son quince muestras independientes de dificultad.
+
+| Bits | Tiempo medio A (s) | Tiempo medio B (s) | Intentos medios observados | Intentos esperados |
+|---:|---:|---:|---:|---:|
+| 8 | 0,0008 | 0,0008 | 406 | 256 |
+| 12 | 0,0042 | 0,0043 | 2502 | 4096 |
+| 14 | 0,0336 | 0,0345 | 21091 | 16384 |
+| 16 | 0,0990 | 0,1013 | 62153 | 65536 |
+| 18 | 0,4780 | 0,4946 | 303562 | 262144 |
+
+El hash rate mide `Block.compute_hash`, mientras la curva mide el minero; no son tasas
+intercambiables. Las cifras no caracterizan la latencia ni el rendimiento de PBFT entre equipos,
+y tres corridas no bastan para establecer intervalos de confianza o rendimiento sostenido.
 
 ## Referencia: portátil de desarrollo (NO es una Raspberry Pi)
 

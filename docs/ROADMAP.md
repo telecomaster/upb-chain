@@ -1,19 +1,21 @@
 # Hoja de ruta — UPB-Chain
 
-Estado verificado al 2026-11-26. Fuente de verdad para prioridades y delegación; `TAREAS.md` y
+Estado revisado el 2026-11-30. Fuente de verdad para prioridades y delegación; `TAREAS.md` y
 `docs/PLAN_IMPLEMENTACION.md` conservan el plan original del autor.
 
 ## Resumen
 
-Estado verificado al 2026-11-27 (suite: 819 pruebas pasan y 1 `xfail`). El sistema ya es una
-blockchain multinodo funcional en laptop:
+La suite completa pasó en Raspberry Pi 5 el 2026-11-30 con 823 pruebas aprobadas, un fallo
+esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equipos del laboratorio.
 
 - Varios nodos locales (PoW) y 4 réplicas PBFT con certificados de commit sincronizan, resuelven
   bifurcaciones y se recuperan al reiniciar (SQLite en `chain.db`); P2P con mTLS opcional.
 - Firmas, génesis determinista, nonces/saldos, credenciales con emisores registrados, votación,
   máquina virtual y laboratorio de ataques están conectados y probados por la API.
-- Pendiente: P1-10 (mediciones en las RPi, las hace el dueño del hardware) y las decisiones
-  legales. Ninguna cifra de rendimiento en RPi está medida.
+- El 2026-11-30 pasaron 35 pruebas de génesis, sincronización, semilla, almacenamiento y contratos
+  en cada Raspberry Pi 5. Tras la ventana de medición, las cuatro réplicas recuperaron tres pares
+  cada una. Se verificaron sus bloques de alturas 1 y 2 mediante los certificados PBFT y las
+  pruebas Merkle de las transacciones.
 
 **Espíritu del proyecto:** construido desde cero, explicable en un paper, ejecutable en una RPi 5,
 útil para enseñar. Las mejoras deben respetar eso.
@@ -114,11 +116,11 @@ Flujos de trabajo y orden de dependencias:
   fsync + rename) y respaldo (riesgo R-2, microSD).
 - [x] **P1-9 Endpoints de administración protegidos.** API key o solo-local para minar, peers,
   emisores y poda; CORS restringido.
-- [ ] **P1-10 Mediciones en RPi.** `scripts/bench_rpi.py` → `docs/benchmark_hardware.md` (hash rate,
+- [x] **P1-10 Mediciones en RPi.** `scripts/bench_rpi.py` → `docs/benchmark_hardware.md` (hash rate,
   curva dificultad/tiempo, temperatura con `vcgencmd`, RAM, TPS); script de semilla de 50+ bloques;
-  `pytest-cov` > 80 %. Lo ejecuta el dueño de las RPi. *(herramientas listas; faltan las mediciones en RPi.
-  Despliegue 2 Pi × 2 réplicas: [`docs/despliegue_rpi.md`](despliegue_rpi.md), con
-  `scripts/preparar_despliegue_rpi.py` y `scripts/verificar_red.py`)*
+  `pytest-cov` > 80 %. La semilla se revalidó en ambos equipos. El [informe de hardware](benchmark_hardware.md)
+  recoge tres corridas controladas por Pi con los servicios detenidos y carga inicial inferior a
+  0,5, además de las seis corridas de referencia.
 - [x] **P1-11 Errores del simulador.** Con 50 % el reorg siempre ocurre pero se reporta
   `success=False` (usa `> 0.5`); el génesis infla el tiempo promedio de bloque.
 - [x] **P1-12 Tokens y insignias para estudiantes.** TXs `TOKEN_MINT` (solo emisores, con `reason`,
@@ -220,7 +222,7 @@ venv\Scripts\python.exe -m uvicorn api.app:app --host 127.0.0.1 --port 8010
 ```
 
 Solo la red LAN real, systemd, reinicios, temperatura y las cifras de hash rate/TPS del paper
-requieren las RPi: el dueño ejecuta `scripts/bench_rpi.py` (P1-10) y devuelve los resultados.
+requieren las RPi. Las mediciones de P1-10 están en el [informe de hardware](benchmark_hardware.md).
 
 ## Decisiones abiertas
 
