@@ -1,4 +1,4 @@
-// Acciona la billetera real y controla el orden de las respuestas del nodo.
+// Acciona la billetera real y controla las respuestas del nodo.
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
@@ -14,13 +14,17 @@ const descargar = id => [
   '/credentials/' + id + '/openbadge.svg',
   '/credentials/' + id + '/diploma',
 ];
-const credencial = id => ({
-  credentials: [{ credential_id: id, degree: 'Título sintético', status: 'CONFIRMED', openbadge_available: true }],
+const credenciales = (...ids) => ({
+  credentials: ids.map(id => ({
+    credential_id: id, degree: 'Título sintético', issue_date: '2026-06-10',
+    status: 'CONFIRMED', openbadge_available: true,
+  })),
 });
 const respuesta = valor => ({ ok: true, json: async () => valor });
 const completarRespuestas = () => new Promise(resolve => setImmediate(resolve));
 
 function elemento() {
+  const atributos = new Map();
   return {
     value: '', texto: '', style: {}, children: [],
     get textContent() { return this.texto; },
@@ -29,6 +33,8 @@ function elemento() {
       this.children = [];
     },
     classList: { add() {}, remove() {}, toggle() {} },
+    setAttribute(nombre, valor) { atributos.set(nombre, String(valor)); },
+    getAttribute(nombre) { return atributos.get(nombre) ?? null; },
     replaceChildren(...children) { this.children = children; },
     append(...children) { this.children.push(...children); },
   };
@@ -58,7 +64,7 @@ async function preparar(caso) {
       return diferida.respuesta;
     }
     const cuenta = direcciones.findIndex(direccion => url.endsWith(direccion));
-    if (url.startsWith('/credentials/student/')) return respuesta(credencial(ids[cuenta]));
+    if (url.startsWith('/credentials/student/')) return respuesta(credenciales(ids[cuenta]));
     if (url.startsWith('/accounts/')) return respuesta({ balance: cuenta + 1, next_nonce: cuenta + 2 });
     if (url.startsWith('/badges/')) return respuesta({ badges: [{ name: 'Insignia ' + cuenta }] });
     return respuesta({ items: [], rules: [], elections: [] });
@@ -86,16 +92,18 @@ async function preparar(caso) {
   }
   function detenerCredenciales(cuenta) {
     const pendiente = detener(ruta(cuenta));
-    return { iniciada: pendiente.iniciada, responder: id => pendiente.responder(respuesta(credencial(id))) };
+    return { iniciada: pendiente.iniciada, responder: (...ids) => pendiente.responder(respuesta(credenciales(...ids))) };
+  }
+  function elementosDescarga() {
+    return campo('credenciales').children.flatMap(fila => fila.children.filter(hijo => hijo.href));
   }
   function enlaces() {
-    return campo('credenciales').children.flatMap(fila =>
-      fila.children.filter(hijo => hijo.href).map(hijo => hijo.href));
+    return elementosDescarga().map(enlace => enlace.href);
   }
 
   await importar(0);
   assert.deepEqual(enlaces(), descargar(ids[0]));
-  return { campo, importar, pulsar, detener, detenerCredenciales, enlaces };
+  return { campo, importar, pulsar, detener, detenerCredenciales, elementosDescarga, enlaces };
 }
 
 test('al importar otra cuenta desaparecen los enlaces anteriores durante la carga', async () => {
@@ -166,4 +174,31 @@ test('un error tardío al leer otra cuenta no altera el estado de la billetera a
   assert.equal(campo('estado').textContent, estado);
   assert.equal(campo('saldo').textContent, '2');
   assert.deepEqual(enlaces(), descargar(ids[1]));
+});
+
+test('cada descarga tiene un nombre accesible distinto con el título y el formato', async () => {
+  const { pulsar, detenerCredenciales, elementosDescarga } = await preparar('nombres');
+  const diplomas = ['a'.repeat(32), 'a'.repeat(31) + 'b'];
+  const consulta = detenerCredenciales(0);
+  const actualizacion = pulsar('btn-refrescar');
+  await consulta.iniciada;
+  consulta.responder(...diplomas);
+  await actualizacion;
+
+  const descargas = elementosDescarga();
+  assert.deepEqual(descargas.map(enlace => enlace.href), diplomas.flatMap(descargar));
+  const nombres = descargas.map(enlace => enlace.getAttribute('aria-label') ?? enlace.textContent);
+  assert.equal(new Set(nombres).size, 4);
+  for (const [indice, enlace] of descargas.entries()) {
+    const [tipo, formato] = enlace.href.endsWith('/openbadge.svg') ? ['Open Badge', 'SVG'] : ['diploma', 'JSON'];
+    const id = enlace.href.split('/')[2];
+    const nombre = nombres[indice];
+    assert.match(nombre, /^Descargar\b/u);
+    assert.ok(nombre.includes(tipo));
+    assert.ok(nombre.includes('firmado'));
+    assert.ok(nombre.includes(formato));
+    assert.ok(nombre.includes('Título sintético'));
+    assert.ok(nombre.includes(id));
+    assert.ok(nombre.includes(enlace.textContent));
+  }
 });

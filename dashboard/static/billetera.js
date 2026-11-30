@@ -124,16 +124,20 @@ async function refrescar() {
     if (lectura !== ultimaLecturaCuenta) return;
     $('credenciales').replaceChildren(...c.credentials.map((x) => {
       const fila = li(`${x.degree || x.credential_id} (${x.status || ''}) `);
+      const identificador = `ID ${x.credential_id}`;
+      const referencia = x.degree ? `${x.degree} (${identificador})` : identificador;
       if (x.openbadge_available) {
         const svg = document.createElement('a');
         svg.href = `/credentials/${encodeURIComponent(x.credential_id)}/openbadge.svg`;
         svg.download = `diploma-${x.credential_id}.svg`;
         svg.textContent = 'Descargar Open Badge firmado (SVG)';
+        svg.setAttribute('aria-label', `${svg.textContent}, ${referencia}`);
         fila.append(svg, ' · ');
       }
       const enlace = document.createElement('a');
       enlace.href = `/credentials/${encodeURIComponent(x.credential_id)}/diploma`;
       enlace.textContent = 'Descargar diploma firmado sin nota';
+      enlace.setAttribute('aria-label', `${enlace.textContent} (JSON), ${referencia}`);
       fila.append(enlace);
       return fila;
     }));
