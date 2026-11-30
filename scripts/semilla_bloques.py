@@ -124,7 +124,7 @@ def sembrar(data_dir, bloques: int = 55, autoridad: Optional[Wallet] = None,
                 a, b = rng.sample(alumnos, 2)
                 enviar(bc, create_transfer_transaction(
                     a.address, b.address, rng.randint(1, 20), a.private_key_hex,
-                    nonce(a.address)))
+                    nonce(a.address), network_id=bc.transfer_network_id))
                 contadores["TOKEN_TRANSFER"] += 1
             minar_siguiente(bc)
 

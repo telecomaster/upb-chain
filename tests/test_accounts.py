@@ -205,7 +205,7 @@ async def test_montos_no_enteros_rechazados(client, nodo):
     await _minar(client)
     for monto in (1.5, 0, -3, "10", True):
         tx = Transaction(TransactionType.TOKEN_TRANSFER, ana.address, beto.address,
-                         {"amount": monto}, nonce=1)
+                         {"amount": monto, "network_id": "upb:pow"}, nonce=1)
         tx.sign(ana.private_key_hex)
         assert (await client.post("/transactions", json=_cuerpo(tx))).status_code == 400
     # fee float en el modelo de la API: 422 (Pydantic) o 400, nunca aceptada.

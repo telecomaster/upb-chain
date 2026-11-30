@@ -14,8 +14,10 @@ from typing import Annotated, List
 
 from jwt.algorithms import RSAAlgorithm
 from jwt.exceptions import InvalidKeyError
-from pydantic import HttpUrl, ValidationError, field_validator, model_validator
+from pydantic import Field, HttpUrl, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID
 
 _NIVELES_LOG = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
 
@@ -99,6 +101,8 @@ class Settings(BaseSettings):
     mempool_max_per_sender: int = 64
     # Consenso (P1-1): "pow" o "pbft". Es de TODA la red: un par con otro modo se rechaza.
     consensus: str = "pow"
+    chain_id: str = Field(default=DEFAULT_CHAIN_ID, pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    transfer_activation_height: int = Field(default=DEFAULT_ACTIVATION_HEIGHT, ge=1)
     # PBFT: lista ordenada de réplicas {"replicas": [{"id", "address", "public_key"}]}
     # (el orden define el primario de cada vista) y la llave de firma de ESTA réplica.
     pbft_replicas_file: str = "pbft_replicas.json"

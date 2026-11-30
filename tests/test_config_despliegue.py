@@ -54,8 +54,10 @@ def test_compose_solo_usa_variables_de_settings_y_son_validas():
             if not nombre.startswith("node_"):
                 continue
             assert set(env) <= validas, (nombre, set(env) - validas)
-            valores = {k.lower(): str(v).replace("${ADMIN_API_KEY:?definir ADMIN_API_KEY}", "k")
+            # Compose expande los valores por defecto antes de arrancar el contenedor.
+            valores = {k.lower(): re.sub(r"\$\{[A-Z0-9_]+:-([^}]*)\}", r"\1", str(v))
                        for k, v in env.items()}
+            valores["admin_api_key"] = valores["admin_api_key"].replace("${ADMIN_API_KEY:?definir ADMIN_API_KEY}", "k")
             s = build_settings(load_env_file=False, **valores)
             assert s.node_id == nombre and s.api_port == 8000
 

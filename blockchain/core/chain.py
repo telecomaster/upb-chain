@@ -73,6 +73,7 @@ from blockchain.contracts import default_contracts
 from blockchain.contracts.accounts import AccountContract, Accounts
 from blockchain.contracts.base import Contract
 from blockchain.contracts.registry import ContractRegistry
+from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID, transfer_error
 from blockchain.core.block import (GENESIS_HASH, Block, BlockHeader, hash_meets_bits,
                                    work_for_bits)
 from blockchain.core.limits import (MAX_BLOCK_BYTES, MAX_BLOCK_TXS, check_block_size,
@@ -140,6 +141,8 @@ class Blockchain:
         replica_set=None,
         mempool_max: int = 5000,
         mempool_max_per_sender: int = 64,
+        chain_id: str = DEFAULT_CHAIN_ID,
+        transfer_activation_height: int = DEFAULT_ACTIVATION_HEIGHT,
     ):
         if revalidate_on_start not in ("fast", "full"):
             raise ValueError("revalidate_on_start debe ser 'fast' o 'full'")
@@ -151,6 +154,8 @@ class Blockchain:
         # Modo de consenso (P1-1). En pbft, ``replica_set`` (ReplicaSet) verifica
         # los certificados de commit; ``certificates`` = {altura: certificado}.
         self.consensus = consensus
+        self.transfer_network_id = f"{chain_id}:{consensus}"
+        self.transfer_activation_height = transfer_activation_height
         self.replica_set = replica_set
         self.certificates: Dict[int, dict] = {}
         self.on_certified_conflict: List[Callable[[int, str, str], None]] = []
@@ -414,6 +419,10 @@ class Blockchain:
                 return False, f"Bloque {i}: Proof of Work insuficiente"
             if Block.compute_merkle_root(block.transactions) != h.merkle_root:
                 return False, f"Bloque {i}: Merkle root inválido"
+            for raw in block.transactions:
+                error = transfer_error(raw, self.transfer_network_id, i >= self.transfer_activation_height)
+                if error:
+                    return False, f"Bloque {i}: {error}"
         return True, "OK"
 
     def _latest_snapshot(self, chain: List[Block],
@@ -501,7 +510,7 @@ class Blockchain:
     # ── Mempool ───────────────────────────────────────────────────────────────
 
     def add_transaction(self, tx: Transaction) -> Tuple[bool, str]:
-        valid, reason = tx.is_valid()
+        valid, reason = self._validate_pending(tx)
         if not valid:
             return False, reason
         # Todo bajo el lock: la red (P0-5) admite TXs desde otros hilos.
@@ -559,6 +568,11 @@ class Blockchain:
                       "last": self.mempool[-1] if self.mempool else None}
         return self._spec
 
+    def _validate_pending(self, tx: Transaction) -> Tuple[bool, str]:
+        error = (transfer_error(tx.to_dict(), self.transfer_network_id, True)
+                 if tx.type == TransactionType.TOKEN_TRANSFER else "")
+        return (False, error) if error else tx.is_valid()
+
     def check_batch(self, txs: List[Transaction]) -> List[Tuple[bool, str]]:
         """Simula admitir ``txs`` en orden, sin tocar el mempool (P1-12, carga CSV).
 
@@ -570,7 +584,7 @@ class Blockchain:
             pending = [t.to_dict() for t in self.mempool]
             timestamp = self._next_block_timestamp()
             for tx in txs:
-                ok, reason = tx.is_valid()
+                ok, reason = self._validate_pending(tx)
                 if ok:
                     ok, reason = self.contracts.check_transaction(
                         tx.to_dict(), pending, timestamp)
@@ -800,6 +814,9 @@ class Blockchain:
         # Transacciones: autenticación (sin expiración) y sin duplicados.
         new_ids = set()
         for raw in block.transactions:
+            error = transfer_error(raw, self.transfer_network_id, h.index >= self.transfer_activation_height)
+            if error:
+                return False, f"Transferencia inválida: {error}", None
             try:
                 tx = Transaction.from_dict(raw)
             except (KeyError, ValueError, TypeError, AttributeError):

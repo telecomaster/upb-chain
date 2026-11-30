@@ -375,6 +375,8 @@ def create_transfer_transaction(
     private_key_hex: str,
     nonce: int = 0,
     fee: int = 0,
+    *,
+    network_id: str = "upb:pow",
 ) -> Transaction:
     """TX TOKEN_TRANSFER (P0-9): mueve ``amount`` de ``sender`` a ``recipient``.
 
@@ -384,7 +386,7 @@ def create_transfer_transaction(
         type=TransactionType.TOKEN_TRANSFER,
         sender=sender,
         recipient=recipient,
-        payload={"amount": amount},
+        payload={"amount": amount, "network_id": network_id},
         fee=fee,
         nonce=nonce,
     )

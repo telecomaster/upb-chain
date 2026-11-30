@@ -82,6 +82,9 @@ const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
 
 // Construye y firma una TX. fields: {type, recipient, payload, nonce, fee?, timestamp?}.
 export async function buildSignedTx(privHex, fields) {
+  if (fields.type === 'TOKEN_TRANSFER') {
+    validateTransfer(fields.recipient, fields.payload?.amount, fields.payload?.network_id);
+  }
   const pub = publicKeyHex(privHex);
   const tx = {
     type: fields.type, sender: addressFromPublicKey(pub), recipient: fields.recipient,
@@ -108,8 +111,19 @@ export async function signEventClaim(eventPrivHex, genesisHash, codeId, address)
 }
 
 // Campos por tipo de TX (mismos que los constructores de transaction.py).
+function validateTransfer(recipient, amount, networkId) {
+  if (typeof recipient !== 'string' || recipient.length !== 35 || !/^UPB[0-9A-F]{32}$/.test(recipient))
+    throw new Error('Dirección de destino inválida: se espera UPB y 32 dígitos hexadecimales en mayúsculas.');
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('El monto debe ser un entero positivo.');
+  if (typeof networkId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}:(pow|pbft)$/.test(networkId))
+    throw new Error('Identificador de red inválido.');
+}
+
 export const kinds = {
-  transfer: (recipient, amount) => ({ type: 'TOKEN_TRANSFER', recipient, payload: { amount } }),
+  transfer: (recipient, amount, networkId) => {
+    validateTransfer(recipient, amount, networkId);
+    return { type: 'TOKEN_TRANSFER', recipient, payload: { amount, network_id: networkId } };
+  },
   redeem: (recipient, amount, item, itemId) =>
     ({ type: 'TOKEN_REDEEM', recipient, payload: { amount, ...(item ? { item } : {}), ...(itemId ? { item_id: itemId } : {}) } }),
   eventClaim: (codeId, claimSig) =>

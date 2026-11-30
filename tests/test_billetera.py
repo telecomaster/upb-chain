@@ -38,6 +38,12 @@ necesita_node = pytest.mark.skipif(NODE is None, reason="node no está instalado
 
 
 @necesita_node
+def test_confirma_destino_monto_comision_y_red_antes_de_firmar():
+    subprocess.run([NODE, str(RAIZ / "tests/js/transferencia_confirmar.mjs")],
+                   cwd=RAIZ, check=True, timeout=60)
+
+
+@necesita_node
 def test_crear_e_importar_preservan_la_billetera_hasta_confirmar_y_guardar():
     subprocess.run([NODE, str(RAIZ / "tests/js/billetera_reemplazo.mjs")],
                    cwd=RAIZ, check=True, timeout=60)
@@ -55,7 +61,7 @@ DIR = derive_address(PUB)
 OTRO = "UPB" + "A" * 32
 
 CASOS = [
-    {"kind": "transfer", "args": [OTRO, 5], "nonce": 1, "fee": 1, "timestamp": 1700000000.123},
+    {"kind": "transfer", "args": [OTRO, 5, "upb:pow"], "nonce": 1, "fee": 1, "timestamp": 1700000000.123},
     {"kind": "redeem", "args": [OTRO, 3, "Impresión ñandú"], "nonce": 2, "fee": 0, "timestamp": 1700000001},
     {"kind": "vote", "args": ["elec-1", "Sí \"quizá\"\n"], "nonce": 3, "fee": 0, "timestamp": 1700000002.5},
     {"kind": "data", "args": [OTRO, {"dato": "café ☕", "n": 7}], "nonce": 4, "fee": 0,

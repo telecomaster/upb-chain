@@ -229,6 +229,7 @@ $('tipo').onchange = actualizarCampos;
 
 $('btn-enviar').onclick = () => protegido(async () => {
   if (!llave) throw new Error('Abre o crea una billetera primero.');
+  const firmante = llave;
   const cuenta = await obtener(`/accounts/${direccion}`);
   const entero = (id) => {
     const n = Number($(id).value);
@@ -236,13 +237,21 @@ $('btn-enviar').onclick = () => protegido(async () => {
     return n;
   };
   let campos;
+  const fee = entero('comision');
   switch ($('tipo').value) {
-    case 'transfer': campos = kinds.transfer($('destino').value.trim(), entero('monto')); break;
+    case 'transfer': {
+      const destino = $('destino').value.trim(), monto = entero('monto');
+      const red = (await obtener('/health')).transfer_network_id;
+      campos = kinds.transfer(destino, monto, red);
+      if (!confirm(`¿Firmar esta transferencia?\nRed: ${red}\nDestino: ${destino}\nMonto: ${monto} PUPB\nComisión: ${fee} PUPB`)) return;
+      break;
+    }
     case 'redeem': campos = kinds.redeem($('destino').value.trim(), entero('monto'), $('item').value.trim(), $('item-id').value.trim()); break;
     case 'vote': campos = kinds.vote($('eleccion').value.trim(), $('opcion').value.trim()); break;
     default: campos = kinds.data($('destino').value.trim(), { dato: $('dato').value });
   }
-  const tx = await buildSignedTx(llave, { ...campos, nonce: cuenta.next_nonce, fee: entero('comision') });
+  if (!firmante || llave !== firmante) throw new Error('La cuenta cambió. Revisa la transferencia.');
+  const tx = await buildSignedTx(firmante, { ...campos, nonce: cuenta.next_nonce, fee });
   const r = await fetch('/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(tx) });
   const cuerpo = await r.json().catch(() => ({}));

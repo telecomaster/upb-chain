@@ -252,7 +252,7 @@ def medir_tps(n_txs: int, remitentes: int, bits: int = 4) -> dict:
         for i in range(n_txs):
             c = cuentas[i % remitentes]
             txs.append(create_transfer_transaction(c.address, destino, 1, c.private_key_hex,
-                                                   nonces[c.address]))
+                                                   nonces[c.address], network_id=bc.transfer_network_id))
             nonces[c.address] += 1
         t_firma = time.perf_counter() - t0
 
@@ -358,7 +358,7 @@ def medir_tps_pbft(n_txs: int, remitentes: int, replicas: int = 4) -> dict:
         for i in range(n_txs):
             c = cuentas[i % remitentes]
             txs.append(create_transfer_transaction(c.address, destino, 1, c.private_key_hex,
-                                                   nonces[c.address]))
+                                                   nonces[c.address], network_id=cadenas[0].transfer_network_id))
             nonces[c.address] += 1
         t_firma = time.perf_counter() - t0
 

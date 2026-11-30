@@ -369,3 +369,23 @@ En `/billetera` el navegador firma el reclamo con la llave de la URL (`signEvent
 **Recompensas del laboratorio de ataques.** No usan códigos de evento (se podrían compartir sin
 correr nada): `POST /laboratorio/recompensas` repite el escenario en el servidor y el emisor firma una
 `BADGE_AWARD` `lab-<escenario>` más una `TOKEN_MINT` `laboratorio:<escenario>`; ver `docs/laboratorio_ataques.md`.
+### Transferencias firmadas para una red
+
+Una `TOKEN_TRANSFER` nueva firma `payload.amount` y `payload.network_id`, además del
+destinatario y la comisión que ya formaban parte de la firma. Consultar `transfer_network_id`
+en `GET /health`. Es `CHAIN_ID` seguido del modo de consenso, por ejemplo `campus:pbft`.
+Asignar un `CHAIN_ID` distinto a cada red independiente que use el mismo consenso. Dos
+instalaciones que reutilizan ambos valores comparten el mismo dominio de firma.
+La billetera muestra ese identificador, el destino, el monto y la comisión antes de firmar.
+El destino tiene el formato de las cuentas emitidas por esta cadena: `UPB` seguido de
+32 dígitos hexadecimales en mayúsculas. Una dirección bien formada puede pertenecer a otra persona.
+
+**Activación.** Para una red nueva, usar `TRANSFER_ACTIVATION_HEIGHT=1`. Para actualizar una red
+existente, detener temporalmente la producción de bloques, comprobar que todos coinciden
+en la punta y acordar su altura más uno. Configurar el mismo identificador y altura en todos
+los nodos, incluidos los que sincronizarán desde cero. Conservar esos valores en cada reinicio.
+Desde esa altura, cada bloque comprueba el dominio y el formato del destino. Los bloques
+anteriores se reproducen con las reglas originales, sin cambiar firmas, hashes ni saldos.
+La admisión al mempool exige el dominio de inmediato: las transferencias antiguas pendientes
+se deben revisar y volver a firmar. El handshake rechaza pares con otra configuración o con el
+protocolo anterior. Revalidar una copia de la cadena antes de activar las reglas en producción.

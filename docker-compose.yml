@@ -8,6 +8,8 @@ x-nodo: &nodo
   networks: [upbnet]
 
 x-entorno: &entorno
+  CHAIN_ID: ${CHAIN_ID:-upb}
+  TRANSFER_ACTIVATION_HEIGHT: "${TRANSFER_ACTIVATION_HEIGHT:-1}"
   API_PORT: "8000"
   NODE_PORT: "8001"
   NODE_HOST: 0.0.0.0

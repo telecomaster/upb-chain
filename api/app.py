@@ -65,6 +65,7 @@ from blockchain.consensus.proof_of_work import ProofOfWork
 from blockchain.consensus.termico import FrenoTermico
 from blockchain.consensus.pbft import PBFTConfigError, PBFTReplica, PBFTTransport, ReplicaSet
 from blockchain.core.block import GENESIS_HASH
+from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID
 from blockchain.contracts.credential import CredentialState, credential_id_of_tx
 from api.openbadge_issuer import build_openbadge_issuer_router
 from blockchain.contracts.openbadge_svg import ruta_svg
@@ -96,7 +97,9 @@ def build_node_state(data_dir: str, node_id: str, authority_address: Optional[st
                      initial_difficulty: int = 4, revalidate_on_start: str = "fast",
                      snapshot_interval: int = 100, consensus: str = "pow",
                      replica_set: Optional[ReplicaSet] = None,
-                     mempool_max: int = 5000, mempool_max_per_sender: int = 64) -> Blockchain:
+                     mempool_max: int = 5000, mempool_max_per_sender: int = 64,
+                     chain_id: str = DEFAULT_CHAIN_ID,
+                     transfer_activation_height: int = DEFAULT_ACTIVATION_HEIGHT) -> Blockchain:
     """Carga la cadena con sus contratos (P1-13): cuentas, credenciales y votación.
 
     El estado de cada contrato se deriva reproduciendo la cadena al arrancar y
@@ -110,6 +113,7 @@ def build_node_state(data_dir: str, node_id: str, authority_address: Optional[st
                       revalidate_on_start=revalidate_on_start,
                       snapshot_interval=snapshot_interval,
                       consensus=consensus, replica_set=replica_set,
+                      chain_id=chain_id, transfer_activation_height=transfer_activation_height,
                       mempool_max=mempool_max, mempool_max_per_sender=mempool_max_per_sender)
 
 
@@ -360,6 +364,7 @@ def build_node(settings: Settings, authority_address: Optional[str] = None) -> N
         revalidate_on_start=settings.revalidate_on_start,
         snapshot_interval=settings.snapshot_interval,
         consensus=settings.consensus, replica_set=replica_set,
+        chain_id=settings.chain_id, transfer_activation_height=settings.transfer_activation_height,
         mempool_max=settings.mempool_max,
         mempool_max_per_sender=settings.mempool_max_per_sender)
     authority_wallet = load_authority_wallet(
@@ -773,6 +778,8 @@ async def health(node: NodeState = Depends(get_node)):
         "timestamp": time.time(),
         # Para scripts/verificar_red.py: deben coincidir en todos los nodos de la red.
         "genesis_hash": node.blockchain.chain[0].hash,
+        "transfer_network_id": node.blockchain.transfer_network_id,
+        "transfer_activation_height": node.blockchain.transfer_activation_height,
         "consensus": node.settings.consensus,
         "p2p_tls": node.settings.p2p_tls,
         # ¿Este nodo tiene la llave de la autoridad del génesis? (mint/emisores dan 503 sin ella)
@@ -949,11 +956,14 @@ async def create_transaction(request: TransactionRequest, node: NodeState = Depe
         if request.signature:
             raise HTTPException(400, "Falta el nonce de la TX firmada por el cliente")
         nonce = node.blockchain.next_nonce(request.sender)
+    payload = request.payload
+    if tx_type == TransactionType.TOKEN_TRANSFER and request.private_key_hex and not request.signature:
+        payload = {"network_id": node.blockchain.transfer_network_id, **payload}
     tx = Transaction(
         type=tx_type,
         sender=request.sender,
         recipient=request.recipient,
-        payload=request.payload,
+        payload=payload,
         fee=request.fee,
         nonce=nonce,
     )
@@ -1074,6 +1084,7 @@ async def transfer_tokens(request: TransferRequest, node: NodeState = Depends(ge
             private_key_hex=request.private_key_hex,
             nonce=node.blockchain.next_nonce(request.sender),
             fee=request.fee,
+            network_id=node.blockchain.transfer_network_id,
         )
     except Exception:
         raise HTTPException(400, "Llave privada inválida")

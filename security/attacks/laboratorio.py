@@ -502,9 +502,9 @@ def _doble_gasto_pbft(semilla: int, monto: int) -> dict:
                                           lab.autoridad.private_key_hex, nonce=1), 1)
         narr.append(f"Bloque 1 (certificado): la autoridad emite {monto} PUPB al atacante.")
         pago = create_transfer_transaction(w_atk.address, w_com.address, monto,
-                                           w_atk.private_key_hex, nonce=1)
+                                           w_atk.private_key_hex, nonce=1, network_id=comercio.blockchain.transfer_network_id)
         robo = create_transfer_transaction(w_atk.address, w_cmp.address, monto,
-                                           w_atk.private_key_hex, nonce=1)
+                                           w_atk.private_key_hex, nonce=1, network_id=comercio.blockchain.transfer_network_id)
         confirmar(pago, 2)
         bc = comercio.blockchain
         bloque_pago = bc.get_transaction(pago.tx_id)["block"]

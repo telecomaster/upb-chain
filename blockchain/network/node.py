@@ -90,6 +90,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Set
 
 from blockchain.core.block import GENESIS_HASH, Block
+from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID
 from blockchain.core.transaction import Transaction
 from blockchain.network import tls as _tls
 
@@ -532,6 +533,8 @@ class P2PNode:
             "port": self.port,
             "genesis_hash": self.genesis_hash,
             "consensus": self.consensus,
+            "transfer_network_id": getattr(bc, "transfer_network_id", f"{DEFAULT_CHAIN_ID}:{self.consensus}"),
+            "transfer_activation_height": getattr(bc, "transfer_activation_height", DEFAULT_ACTIVATION_HEIGHT),
             "height": bc.height if bc is not None else 0,
             "work": bc.total_work if bc is not None else 0,
             "tip": bc.last_block.hash if bc is not None else self.genesis_hash,
@@ -546,6 +549,10 @@ class P2PNode:
         if status.get("consensus", "pow") != self.consensus:
             return (f"Modo de consenso distinto ({status.get('consensus', 'pow')} "
                     f"!= {self.consensus})")
+        bc = self.blockchain
+        if bc is not None and (status.get("transfer_network_id") != bc.transfer_network_id or
+                               status.get("transfer_activation_height") != bc.transfer_activation_height):
+            return "Dominio o altura de activación de transferencias incompatible"
         return None
 
     def _local_work(self) -> int:
