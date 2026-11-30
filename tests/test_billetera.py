@@ -37,6 +37,12 @@ NODE = shutil.which("node")
 necesita_node = pytest.mark.skipif(NODE is None, reason="node no está instalado")
 
 
+@necesita_node
+def test_crear_e_importar_preservan_la_billetera_hasta_confirmar_y_guardar():
+    subprocess.run([NODE, str(RAIZ / "tests/js/billetera_reemplazo.mjs")],
+                   cwd=RAIZ, check=True, timeout=60)
+
+
 def _priv_der_hex(raw_hex: str) -> str:
     key = ec.derive_private_key(int(raw_hex, 16), ec.SECP256K1())
     return key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.TraditionalOpenSSL,

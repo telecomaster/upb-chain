@@ -32,11 +32,40 @@ async function descifrar(texto, clave) {
     await derivar(clave, fromHex(o.sal)), fromHex(o.ct));
   return toHex(new Uint8Array(pt));
 }
-function guardar(texto) {
-  try { localStorage.setItem(CLAVE_ALMACEN, texto); return true; } catch { return false; }
-}
 function leer() {
   try { return localStorage.getItem(CLAVE_ALMACEN); } catch { return null; }
+}
+
+async function instalarBilletera(candidata, clave, creando) {
+  const cifrada = await cifrar(candidata, clave);
+  async function guardarYActivar() {
+    let anterior;
+    try {
+      anterior = localStorage.getItem(CLAVE_ALMACEN);
+      if ((anterior !== null || llave !== null) &&
+          !confirm('¿Reemplazar la billetera actual? Comprueba que tienes una copia de su llave antes de continuar.')) return;
+      localStorage.setItem(CLAVE_ALMACEN, cifrada);
+      if (localStorage.getItem(CLAVE_ALMACEN) !== cifrada) throw new Error();
+    } catch {
+      if (creando && !llave && anterior == null) {
+        llave = candidata;
+        mostrarCuenta();
+        estado('Billetera solo en memoria: exporta tu llave antes de cerrar esta página.', true);
+        return;
+      }
+      throw new Error('No se pudo guardar la billetera. Comprueba el almacenamiento del navegador.');
+    }
+    llave = candidata;
+    $('llave-export').textContent = '';
+    $('llave-export').classList.add('oculto');
+    $('llave-import').value = '';
+    mostrarCuenta();
+    estado(creando ? 'Billetera creada y guardada cifrada. Exporta una copia de tu llave.'
+                   : 'Llave importada y guardada cifrada.');
+  }
+  // Serializa la comprobación y la escritura entre pestañas del mismo origen.
+  if (globalThis.navigator?.locks) await navigator.locks.request(CLAVE_ALMACEN, guardarYActivar);
+  else await guardarYActivar();
 }
 
 // ── Sesión ────────────────────────────────────────────────────────────────────
@@ -133,11 +162,7 @@ async function protegido(fn) {
 
 $('btn-crear').onclick = () => protegido(async () => {
   const c = claveIngresada();
-  llave = randomPrivateKey();
-  const ok = guardar(await cifrar(llave, c));
-  mostrarCuenta();
-  estado(ok ? 'Billetera creada y guardada cifrada en este navegador. Exporta una copia de tu llave.'
-    : 'Billetera creada, pero este navegador no permite guardarla: exporta tu llave ahora.', !ok);
+  await instalarBilletera(randomPrivateKey(), c, true);
 });
 $('btn-abrir').onclick = () => protegido(async () => {
   const c = claveIngresada();
@@ -157,11 +182,7 @@ $('btn-borrar').onclick = () => {
 };
 $('btn-importar').onclick = () => protegido(async () => {
   const c = claveIngresada();
-  llave = normalizePrivateKey($('llave-import').value);
-  $('llave-import').value = '';
-  guardar(await cifrar(llave, c));
-  mostrarCuenta();
-  estado('Llave importada y guardada cifrada.');
+  await instalarBilletera(normalizePrivateKey($('llave-import').value), c, false);
 });
 $('btn-exportar').onclick = () => {
   if (!llave) return estado('Abre o crea una billetera primero.', true);
