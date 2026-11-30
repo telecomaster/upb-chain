@@ -6,6 +6,7 @@ pydantic-settings>=2.2.0   # configuración tipada (P2-9)
 
 # ── Criptografía ──────────────────────────────────────────────────
 cryptography>=42.0.0
+PyJWT[crypto]>=2.10,<3  # firma RS256 del diploma Open Badges desde el equipo emisor
 
 # ── Machine Learning ──────────────────────────────────────────────
 scikit-learn>=1.4.0

@@ -1,0 +1,39 @@
+{
+  "id" : "466eb759-5c30-4ac0-865c-980c927097a1",
+  "generated" : "2026-11-30T21:17:45",
+  "generator" : "OB30Inspector",
+  "input" : {
+    "name" : "alterada.jwt",
+    "type" : "JWT"
+  },
+  "summary" : {
+    "outcome" : "FATAL",
+    "fatals" : 1,
+    "errors" : 0,
+    "warnings" : 0,
+    "exceptions" : 0,
+    "notRun" : 0,
+    "totalRun" : 15,
+    "valid" : 0
+  },
+  "specification" : {
+    "pid" : "ob30.pid",
+    "shortName" : "ob",
+    "version" : "3.0",
+    "title" : "Open Badges 3.0"
+  },
+  "errors" : [ ],
+  "exceptions" : [ ],
+  "valids" : [ ],
+  "fatals" : [ {
+    "title" : "Verification of external proof",
+    "message" : "Error verifying jwt signature: JWT Invalid signature. Reason: The Token's Signature resulted invalid when verified using the Algorithm: SHA256withRSA",
+    "location" : {
+      "resource" : "alterada.jwt"
+    },
+    "generator" : "ExternalProofProbe",
+    "detailsMessage" : null
+  } ],
+  "warnings" : [ ],
+  "notRun" : [ ]
+}

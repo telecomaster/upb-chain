@@ -42,13 +42,45 @@ En UPB, el QR identifica un registro público permanente. Un enlace temporal ten
 para una presentación privada elegida por el estudiante; su vencimiento limitaría el acceso
 al enlace y las copias ya descargadas seguirían en poder de sus destinatarios.
 
-Para interoperar con terceros, el siguiente ensayo es firmar la VC con una biblioteca que
-implemente un formato de prueba aceptado por Open Badges y pasar el diploma de prueba por
-el [sistema de pruebas de 1EdTech](https://certification.imsglobal.org/certification/verifiable-credentials/org.1edtech.ob.v3p0.testspec/instructions).
-La firma de la transacción cubre los campos nativos; los verificadores de otros formatos
-requieren una prueba sobre el documento exportado. Una prueba de integración con
-[Blockcerts](https://github.com/blockchain-certificates/cert-issuer) debería emitir una
-credencial de muestra y verificarla con su Universal Verifier.
+## Entregar un diploma Open Badges 3.0 al estudiante
+
+El emisor descarga el diploma nativo y ejecuta la orden en el equipo que custodia su llave RSA
+institucional (PEM local, RSA de 2048 bits o más). La dirección UPB esperada se obtiene del registro
+institucional. La orden verifica la firma de origen y consulta un nodo de confianza para confirmar
+que la misma transacción sigue vigente. PyJWT firma la nueva credencial como JWS compacto con RS256.
+El emisor entrega el archivo `.jwt` al estudiante; se puede abrir en el visor de 1EdTech.
+
+```powershell
+venv\Scripts\python.exe -m scripts.emitir_openbadge diploma.json diploma.jwt --emisor DIRECCION_UPB --nodo http://127.0.0.1:8000 --base-publica https://credenciales.example --perfil https://credenciales.example/emisores/upb --kid https://credenciales.example/claves/rsa-01.jwk --llave RUTA_AL_PEM
+```
+
+Para uso institucional se publica el perfil y su JWK **pública** en el dominio HTTPS de la
+institución. El parámetro `--kid` identifica esa llave. El visor necesita poder resolverla y
+el empleador debe reconocer el perfil emisor. Si se omite `--kid`, el archivo incluye solo la
+JWK pública en la cabecera, como en la muestra. Esta modalidad permite verificar la firma
+de forma autónoma; la asociación de esa llave con la institución requiere confianza externa.
+El nodo puede ejecutarse en una Raspberry Pi y el emisor firmar en otro equipo. La dirección
+pública de estado debe ser accesible para los empleadores. Los datos académicos exportados
+son título, programa, tipo y fechas; el estudiante queda identificado por su billetera.
+
+### Resultado del ensayo de 1EdTech, 30 de noviembre de 2026
+
+| Entrada o prueba | Resultado observado |
+| --- | --- |
+| [Diploma sintético firmado](conformidad_ob3/muestra.jwt) enviado a `OB30Inspector` | `VALID`, 15 comprobaciones ejecutadas, 0 errores, advertencias y excepciones. [Informe original](conformidad_ob3/informe.json). |
+| Mismo JWT con el título del logro alterado y la firma original | `FATAL` en la verificación de la firma RSA. [Informe original](conformidad_ob3/informe_alterada.json). |
+| Revocación | El test local confirma que la herramienta rechaza una nueva exportación tras la revocación. El JWT señala el estado mediante el tipo propio `urn:upb-chain:status`. El informe público no acredita que un visor genérico compruebe ese estado. |
+| Identidad institucional, entrega y certificación formal | Pendientes. Se usaron una llave efímera, un perfil de ejemplo y una billetera sintética. El proceso formal exige acceso organizacional, emisión al destinatario indicado por 1EdTech y las pruebas de intercambio que correspondan al perfil. |
+
+Para repetir el ensayo público desde la raíz del repositorio:
+
+```powershell
+curl.exe -F "file=@docs/conformidad_ob3/muestra.jwt;type=text/plain" "https://vc.1ed.tech/api/validate?validatorId=OB30Inspector"
+```
+
+[Especificación de Open Badges](https://standards.1edtech.org/open-badges/specifications/standards/v3p0) ·
+[Verificador público](https://vc.1ed.tech/) ·
+[Pruebas formales de certificación](https://certification.imsglobal.org/certification/verifiable-credentials/org.1edtech.ob.v3p0.testspec/instructions)
 
 ## did:web de la UPB
 

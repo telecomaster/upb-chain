@@ -1,0 +1,31 @@
+{
+  "id" : "63ce0b4b-f718-4b79-a8ba-7c124ba3644b",
+  "generated" : "2026-11-30T21:17:15",
+  "generator" : "OB30Inspector",
+  "input" : {
+    "name" : "muestra.jwt",
+    "type" : "JWT"
+  },
+  "summary" : {
+    "outcome" : "VALID",
+    "fatals" : 0,
+    "errors" : 0,
+    "warnings" : 0,
+    "exceptions" : 0,
+    "notRun" : 0,
+    "totalRun" : 15,
+    "valid" : 0
+  },
+  "specification" : {
+    "pid" : "ob30.pid",
+    "shortName" : "ob",
+    "version" : "3.0",
+    "title" : "Open Badges 3.0"
+  },
+  "errors" : [ ],
+  "exceptions" : [ ],
+  "valids" : [ ],
+  "fatals" : [ ],
+  "warnings" : [ ],
+  "notRun" : [ ]
+}
