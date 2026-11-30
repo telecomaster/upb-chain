@@ -25,7 +25,7 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 - [x] Reemplazo de billetera y presentación de transacciones. Las dos regresiones pasan. Las cuatro réplicas sirvieron los archivos de `06dea84` y coincidieron en el bloque certificado de altura 2.
 - [x] **Billetera y códigos de evento.** «Olvidar» limpia la llave visible, cierra la sesión e informa si el borrado de la copia guardada no se pudo verificar. Ambos generadores de QR ponen el secreto en el fragmento. Las regresiones cubren el borrado fallido, operaciones pendientes, el enlace del API y el reclamo desde enlaces nuevos y anteriores.
 - [ ] **Transferencias.** Validar la dirección de destino, mostrar destino, importe y red antes de firmar y vincular la firma a la red. Acordar la activación de las nuevas reglas y probar la lectura del historial anterior.
-- [ ] **Dashboard.** Revisar los usos restantes de `innerHTML` en la tabla de bloques, el QR de credenciales y los resultados de simulaciones. Las regresiones actuales cubren el detalle de bloque y las transacciones pendientes.
+- [x] **Dashboard.** La tabla de bloques, el QR de credenciales y los resultados de simulaciones construyen elementos del DOM y muestran texto. Las pruebas recorren las tres vistas.
 - [ ] **Anclaje OpenTimestamps.** Restringir calendarios y redirecciones a destinos HTTPS autorizados y verificar la prueba antes de presentar un anclaje como confirmado en Bitcoin.
 - [ ] **Carga y actualización.** Acotar el trabajo concurrente de simulación y analítica, medir la latencia de confirmación bajo carga sostenida en LAN, fijar dependencias reproducibles y ensayar actualización, restauración y reversión sobre una copia de la cadena.
 
