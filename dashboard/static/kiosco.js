@@ -199,9 +199,11 @@ export function extraerId(texto) {
 
 const COLORES = { CONFIRMED: 'ok', PENDING: 'warn', REVOKED: 'mal', EXPIRED: 'mal', NOT_FOUND: 'nd' };
 let raizCampos = null;
+let consultaActiva;
+let versionDivulgacion = 0;
 
-async function getJson(url) {
-  const r = await fetch(url);
+async function getJson(url, signal) {
+  const r = await fetch(url, { signal });
   if (!r.ok && r.status !== 404) throw new Error(url + ' → ' + r.status);
   return r.ok ? r.json() : null;
 }
@@ -213,14 +215,32 @@ function fila(k, v) {
 }
 
 async function verificar(id) {
+  consultaActiva?.abort();
+  consultaActiva = new AbortController();
+  const { signal } = consultaActiva;
   const $ = (s) => document.getElementById(s);
+  // La divulgación pertenece a la consulta anterior, incluso si el archivo aún se está leyendo.
+  raizCampos = null;
+  versionDivulgacion++;
+  $('archivo').value = '';
+  $('divulgacion-res').replaceChildren();
   $('resultado').hidden = false;
   const veredicto = $('veredicto'), detalle = $('detalle'), prueba = $('prueba');
   detalle.replaceChildren(); prueba.textContent = ''; prueba.className = 'prueba';
-  $('pbft').textContent = ''; $('motivo').textContent = ''; raizCampos = null;
+  $('pbft').textContent = ''; $('motivo').textContent = '';
   veredicto.textContent = 'Verificando…'; veredicto.className = 'veredicto';
   history.replaceState(null, '', '/kiosco/' + id);
-  const st = await getJson('/credentials/verify/' + encodeURIComponent(id));
+  let st;
+  try {
+    st = await getJson('/credentials/verify/' + encodeURIComponent(id), signal);
+  } catch (e) {
+    if (signal.aborted) return;
+    veredicto.textContent = 'VERIFICACIÓN NO DISPONIBLE';
+    veredicto.className = 'veredicto mal';
+    $('motivo').textContent = 'No se pudo consultar la credencial: ' + e.message;
+    return;
+  }
+  if (signal.aborted) return;
   if (!st) { veredicto.textContent = 'NO ENCONTRADA'; veredicto.className = 'veredicto nd'; return; }
   veredicto.textContent = st.verdict || st.status;
   veredicto.className = 'veredicto ' + (COLORES[st.status] || 'nd');
@@ -237,11 +257,14 @@ async function verificar(id) {
     prueba.textContent = 'Sin prueba Merkle: la credencial aún no está en un bloque.'; return;
   }
   try {
-    const p = await getJson('/tx/' + st.tx_id + '/proof');
-    const bloque = await getJson('/blocks/' + st.block_index);
-    const cons = await getJson('/consensus');
-    const cert = cons && cons.mode === 'pbft' ? await getJson('/blocks/' + st.block_index + '/certificate') : null;
+    const p = await getJson('/tx/' + st.tx_id + '/proof', signal);
+    const bloque = await getJson('/blocks/' + st.block_index, signal);
+    const cons = await getJson('/consensus', signal);
+    const cert = cons && cons.mode === 'pbft'
+      ? await getJson('/blocks/' + st.block_index + '/certificate', signal) : null;
+    if (signal.aborted) return;
     const res = await verificarLocal({ id, txIdEsperado: st.tx_id, bloque, prueba: p, consenso: cons, cert });
+    if (signal.aborted) return;
     const fallo = res.some((x) => x.ok === false);
     prueba.textContent = fallo ? 'LA VERIFICACIÓN LOCAL FALLÓ' : 'Verificado en este dispositivo (ver detalle)';
     prueba.classList.add(fallo ? 'mal' : 'ok');
@@ -255,14 +278,19 @@ async function verificar(id) {
     const nv = document.createElement('li'); nv.textContent = NO_VERIFICADO; ul.append(nv);
     $('pbft').replaceChildren(ul);
     // Idea 3: anclaje público (OpenTimestamps) en o después del bloque de la credencial.
-    const anc = await getJson('/anchors?from_block=' + st.block_index);
+    const anc = await getJson('/anchors?from_block=' + st.block_index, signal);
+    if (signal.aborted) return;
     const a = anc && anc.anchors && anc.anchors[0];
     if (a) {
       const texto = a.status === 'upgraded' ? 'Anclada en Bitcoin: confirmada'
         : a.status === 'failed' ? 'falló el anclaje' : 'Anclada en Bitcoin: pendiente';
       $('motivo').textContent += (st.reason ? ' · ' : '') + texto + ' (bloque ' + a.block_index + ')';
     }
-  } catch (e) { prueba.textContent = 'No se pudo comprobar la prueba: ' + e.message; prueba.classList.add('mal'); }
+  } catch (e) {
+    if (signal.aborted) return;
+    prueba.textContent = 'No se pudo comprobar la prueba: ' + e.message;
+    prueba.classList.add('mal');
+  }
 }
 
 async function escanear() {
@@ -286,21 +314,34 @@ async function escanear() {
   } catch (e) { aviso.textContent = 'Cámara no disponible: ' + e.message; }
 }
 
-async function cargarDivulgacion(archivo) {
+async function cargarDivulgacion(selector) {
+  const version = ++versionDivulgacion;
+  const raiz = raizCampos;
+  const archivo = selector.files[0];
   const salida = document.getElementById('divulgacion-res');
   salida.replaceChildren();
+  if (!archivo) return;
+  if (!raiz) {
+    selector.value = '';
+    salida.textContent = 'Verifique primero una credencial.';
+    return;
+  }
   try {
-    const paquete = JSON.parse(await archivo.text());
-    if (!raizCampos) { salida.textContent = 'Verifique primero una credencial.'; return; }
-    if (paquete.fields_root !== raizCampos) { salida.textContent = 'El paquete no corresponde a esta credencial.'; return; }
+    const texto = await archivo.text();
+    if (version !== versionDivulgacion) return;
+    const paquete = JSON.parse(texto);
+    if (paquete.fields_root !== raiz) { salida.textContent = 'El paquete no corresponde a esta credencial.'; return; }
     for (const it of paquete.revealed || []) {
-      const ok = await verifyField(raizCampos, it);
+      const ok = await verifyField(raiz, it);
+      if (version !== versionDivulgacion) return;
       const li = document.createElement('li');
       li.textContent = (ok ? '✔ ' : '✘ ') + it.name + ': ' + JSON.stringify(it.value);
       li.className = ok ? 'ok' : 'mal';
       salida.append(li);
     }
-  } catch (e) { salida.textContent = 'Paquete inválido: ' + e.message; }
+  } catch (e) {
+    if (version === versionDivulgacion) salida.textContent = 'Paquete inválido: ' + e.message;
+  }
 }
 
 if (typeof document !== 'undefined') {
@@ -310,7 +351,7 @@ if (typeof document !== 'undefined') {
     if (id) verificar(id); else document.getElementById('aviso-cam').textContent = 'ID no válido.';
   });
   document.getElementById('btn-escanear').addEventListener('click', escanear);
-  document.getElementById('archivo').addEventListener('change', (e) => e.target.files[0] && cargarDivulgacion(e.target.files[0]));
+  document.getElementById('archivo').addEventListener('change', (e) => cargarDivulgacion(e.target));
   const inicial = document.body.dataset.id;
   if (inicial) { document.getElementById('id').value = inicial; verificar(inicial); }
 }

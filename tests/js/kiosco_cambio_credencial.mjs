@@ -1,0 +1,215 @@
+// Acciona el formulario y el selector de archivos con respuestas de una cadena de prueba.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { setImmediate as siguienteTurno } from 'node:timers/promises';
+
+const { diplomas: [a, b], respuestas } = JSON.parse(readFileSync(0, 'utf-8'));
+const ruta = id => '/credentials/verify/' + id;
+const rutaPrueba = id => '/tx/' + respuestas[ruta(id)].tx_id + '/proof';
+const rutaAnclas = id => '/anchors?from_block=' + respuestas[ruta(id)].block_index;
+const lineas = paquete => paquete.revealed.map(campo =>
+  '✔ ' + campo.name + ': ' + JSON.stringify(campo.value));
+
+function pendiente() {
+  let resolver;
+  const promesa = new Promise(resolve => { resolver = resolve; });
+  return { promesa, resolver };
+}
+
+function elemento() {
+  const eventos = new Map();
+  let texto = '', valor = '';
+  return {
+    children: [], files: [], classList: { add() {} },
+    get value() { return valor; },
+    set value(nuevo) { valor = nuevo; if (nuevo === '') this.files = []; },
+    get textContent() { return texto + this.children.map(nodo => nodo.textContent).join(''); },
+    set textContent(nuevo) { texto = String(nuevo); this.children = []; },
+    addEventListener: (tipo, ejecutar) => eventos.set(tipo, ejecutar),
+    emitir(tipo) { eventos.get(tipo)({ target: this, preventDefault() {} }); },
+    append(...hijos) { this.children.push(...hijos); },
+    replaceChildren(...hijos) { this.textContent = ''; this.append(...hijos); },
+  };
+}
+
+async function preparar(caso) {
+  const elementos = new Map();
+  function campo(id) {
+    if (!elementos.has(id)) elementos.set(id, elemento());
+    return elementos.get(id);
+  }
+  const peticiones = new Map();
+  const respuesta = (valor, status = 200) => ({ ok: status === 200, status, json: async () => valor });
+  globalThis.fetch = async url => {
+    assert.ok(Object.hasOwn(respuestas, url), url);
+    const bloqueo = peticiones.get(url);
+    if (!bloqueo) return respuesta(respuestas[url]);
+    peticiones.delete(url);
+    bloqueo.inicio.resolver();
+    return bloqueo.fin.promesa;
+  };
+  globalThis.document = { getElementById: campo, createElement: elemento, body: { dataset: {} } };
+  let urlVisible;
+  globalThis.history = { replaceState(_estado, _titulo, url) { urlVisible = url; } };
+
+  // Se conserva SHA-256 real, con resolución inmediata salvo cuando el caso difiere una prueba.
+  let siguienteHash;
+  const digest = async (algoritmo, bytes) => {
+    const bloqueo = siguienteHash;
+    siguienteHash = undefined;
+    if (bloqueo) {
+      bloqueo.inicio.resolver();
+      await bloqueo.fin.promesa;
+    }
+    assert.equal(algoritmo, 'SHA-256');
+    return Uint8Array.from(createHash('sha256').update(bytes).digest()).buffer;
+  };
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true, value: { subtle: { digest } },
+  });
+
+  await import('../../dashboard/static/kiosco.js?' + caso);
+  function seleccionar(id) {
+    campo('id').value = id;
+    campo('form-id').emitir('submit');
+  }
+  const archivo = campo('archivo');
+  const salida = campo('divulgacion-res');
+  function subir(paquete, leer = async () => JSON.stringify(paquete)) {
+    archivo.value = 'diploma.json';
+    archivo.files = [{ text: leer }];
+    archivo.emitir('change');
+  }
+  function diferir(url) {
+    const inicio = pendiente(), fin = pendiente();
+    peticiones.set(url, { inicio, fin });
+    return {
+      inicio: inicio.promesa,
+      liberar: (valor = respuestas[url], status = 200) => fin.resolver(respuesta(valor, status)),
+    };
+  }
+  function diferirHash() {
+    const inicio = pendiente(), fin = pendiente();
+    siguienteHash = { inicio, fin };
+    return { inicio: inicio.promesa, liberar: fin.resolver };
+  }
+  const revelados = () => salida.children.map(nodo => nodo.textContent);
+
+  async function esperar(condicion, mensaje) {
+    const limite = Date.now() + 2000;
+    while (!condicion()) {
+      assert.ok(Date.now() < limite, mensaje);
+      await siguienteTurno();
+    }
+  }
+  async function ver(id) {
+    const anclas = diferir(rutaAnclas(id));
+    seleccionar(id);
+    await anclas.inicio;
+    anclas.liberar();
+    await siguienteTurno();
+    comprobar(id);
+  }
+  function comprobar(id) {
+    assert.equal(urlVisible, '/kiosco/' + id);
+    assert.equal(campo('veredicto').textContent, respuestas[ruta(id)].verdict);
+    assert.ok(campo('detalle').textContent.includes(id));
+    assert.match(campo('prueba').textContent, /^Verificado en este dispositivo/);
+  }
+  async function revelar(paquete) {
+    subir(paquete);
+    await esperar(() => revelados().length === paquete.revealed.length, 'Campos divulgados');
+    assert.deepEqual(revelados(), lineas(paquete));
+  }
+  return { campo, seleccionar, ver, comprobar, diferir, diferirHash, archivo, salida, subir, revelar, revelados };
+}
+
+test('al verificar otro diploma se retiran el archivo y los campos visibles de inmediato', async () => {
+  const kiosco = await preparar('cambio');
+  await kiosco.ver(a.id);
+  await kiosco.revelar(a.paquete);
+  const otra = kiosco.diferir(ruta(b.id));
+  kiosco.seleccionar(b.id);
+  await otra.inicio;
+  assert.equal(kiosco.archivo.value, '');
+  assert.equal(kiosco.archivo.files.length, 0);
+  assert.equal(kiosco.salida.textContent, '');
+  const anclas = kiosco.diferir(rutaAnclas(b.id));
+  otra.liberar();
+  await anclas.inicio;
+  anclas.liberar();
+  await kiosco.revelar(b.paquete);
+});
+
+test('un estado tardío no reemplaza el diploma seleccionado ni su compromiso', async () => {
+  const kiosco = await preparar('estado');
+  const anterior = kiosco.diferir(ruta(a.id));
+  kiosco.seleccionar(a.id);
+  await anterior.inicio;
+  await kiosco.ver(b.id);
+  anterior.liberar();
+  await siguienteTurno();
+  kiosco.comprobar(b.id);
+  assert.ok(!kiosco.campo('detalle').textContent.includes(a.id));
+  await kiosco.revelar(b.paquete);
+});
+
+test('un error tardío al leer la prueba de otro diploma no cambia el resultado', async () => {
+  const kiosco = await preparar('prueba');
+  const anterior = kiosco.diferir(rutaPrueba(a.id));
+  kiosco.seleccionar(a.id);
+  await anterior.inicio;
+  await kiosco.ver(b.id);
+  anterior.liberar(null, 503);
+  await siguienteTurno();
+  kiosco.comprobar(b.id);
+});
+
+test('un anclaje tardío de otro diploma no cambia el motivo vigente', async () => {
+  const kiosco = await preparar('ancla');
+  const anterior = kiosco.diferir(rutaAnclas(a.id));
+  kiosco.seleccionar(a.id);
+  await anterior.inicio;
+  await kiosco.ver(b.id);
+  const motivo = kiosco.campo('motivo').textContent;
+  anterior.liberar({ anchors: [{ status: 'pending', block_index: 1 }] });
+  await siguienteTurno();
+  assert.equal(kiosco.campo('motivo').textContent, motivo);
+});
+
+test('la lectura de un archivo anterior no altera la divulgación del diploma vigente', async () => {
+  const kiosco = await preparar('lectura');
+  await kiosco.ver(a.id);
+  const anterior = pendiente();
+  kiosco.subir(a.paquete, () => anterior.promesa);
+  await kiosco.ver(b.id);
+  await kiosco.revelar(b.paquete);
+  anterior.resolver(JSON.stringify(a.paquete));
+  await siguienteTurno();
+  assert.deepEqual(kiosco.revelados(), lineas(b.paquete));
+});
+
+test('la comprobación criptográfica anterior no vuelve a mostrar campos tras cambiar de diploma', async () => {
+  const kiosco = await preparar('hash');
+  await kiosco.ver(a.id);
+  const anterior = kiosco.diferirHash();
+  kiosco.subir(a.paquete);
+  await anterior.inicio;
+  await kiosco.ver(b.id);
+  anterior.liberar();
+  await siguienteTurno();
+  assert.equal(kiosco.salida.textContent, '');
+});
+
+test('cargar otro archivo para el mismo diploma sustituye la selección pendiente', async () => {
+  const kiosco = await preparar('archivo');
+  await kiosco.ver(a.id);
+  const anterior = pendiente();
+  kiosco.subir(a.paquete, () => anterior.promesa);
+  await kiosco.revelar(a.otro);
+  anterior.resolver(JSON.stringify(a.paquete));
+  await siguienteTurno();
+  assert.deepEqual(kiosco.revelados(), lineas(a.otro));
+});

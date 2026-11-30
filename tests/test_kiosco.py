@@ -157,3 +157,40 @@ async def test_kiosco_verifica_localmente_pow_y_pbft(client):
     assert any("Certificado PBFT" in t for t in _fallos(salida[4]))
     assert any("Certificado PBFT" in t for t in _fallos(salida[5]))
     assert any("ID de la credencial" in t for t in _fallos(salida[6]))
+
+
+JS_UI = Path(__file__).parent / "js" / "kiosco_cambio_credencial.mjs"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js no está instalado")
+async def test_kiosco_no_mezcla_diplomas_ni_divulgaciones(client):
+    """Comprueba el DOM del kiosco con dos emisiones y divulgaciones de la API real."""
+    emisor = Wallet.generate()
+    await _registrar(client, emisor)
+    diplomas = []
+    respuestas = {"/consensus": (await client.get("/consensus")).json()}
+    for nombre, nota in (("Estudiante Sintético Uno", 81), ("Estudiante Sintético Dos", 92)):
+        emision = await _emitir(client, emisor, Wallet.generate(), _datos(student_name=nombre, grade=nota))
+        assert emision.status_code == 200, emision.text
+        registro = emision.json()
+        id_ = registro["credential_id"]
+        bloque = await _minar_api(client)
+        diploma = {"id": id_}
+        for caso, campo in (("paquete", "student_name"), ("otro", "grade")):
+            r = await client.post("/credentials/disclosure", json={
+                "private_record": registro["private_record"], "fields": [campo],
+            })
+            assert r.status_code == 200, r.text
+            diploma[caso] = r.json()
+        diplomas.append(diploma)
+        for ruta in (f"/credentials/verify/{id_}", f"/tx/{registro['tx_id']}/proof",
+                     f"/blocks/{bloque}", f"/anchors?from_block={bloque}"):
+            r = await client.get(ruta)
+            assert r.status_code == 200, r.text
+            respuestas[ruta] = r.json()
+
+    entrada = json.dumps({"diplomas": diplomas, "respuestas": respuestas}).encode("utf-8")
+    res = subprocess.run(["node", str(JS_UI)], input=entrada, capture_output=True, timeout=30)
+    assert res.returncode == 0, res.stdout.decode("utf-8") + res.stderr.decode("utf-8")
