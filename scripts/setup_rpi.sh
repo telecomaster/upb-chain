@@ -63,10 +63,19 @@ cd "$PROJECT_DIR"
 # ── 3. Entorno virtual Python ─────────────────────────────────────
 echo "[3/7] Creando entorno virtual Python..."
 [ -x venv/bin/python ] || python3 -m venv venv
-source venv/bin/activate
 
-pip install --upgrade pip -q
-pip install -r requirements.txt -q
+# El lock corresponde a la arquitectura del espacio de usuario y al Python del venv.
+if [ -r /etc/os-release ] &&
+    (. /etc/os-release && [ "${VERSION_CODENAME:-}" = bookworm ]) &&
+    [ "$(dpkg --print-architecture 2>/dev/null)" = arm64 ] &&
+    venv/bin/python -c 'import sys; sys.exit(not (sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 11)))'; then
+    venv/bin/python -m pip install --require-hashes --only-binary=:all: \
+        -r requirements/rpi-bookworm-arm64-py311.txt -q
+else
+    echo "  Instalando dependencias sin lock para esta plataforma"
+    venv/bin/python -m pip install --upgrade pip -q
+    venv/bin/python -m pip install -r requirements.txt -q
+fi
 
 # ── 4. Configurar variables de entorno ───────────────────────────
 echo "[4/7] Configurando entorno..."

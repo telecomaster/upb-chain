@@ -120,11 +120,31 @@ Comprobar que la Pi 1 tiene `node_1/node_2` y la Pi 2 `node_3/node_4`, y que **n
 
 ## 5. Instalar y arrancar las réplicas (setup_rpi.sh, una vez por réplica)
 
-`setup_rpi.sh` crea el venv, instala `requirements.txt`, conserva el `nodes/node_N.env` que ya
-copiamos, crea la unidad `upbchain-node_N` (usuario no root, `EnvironmentFile`, un solo worker),
-abre el firewall (ufw: ssh + los dos puertos de la réplica) y espera a que `/health` responda
-(hasta 60 s). `sudo` debe ejecutarse desde la sesión del usuario normal (usa `SUDO_USER`; si no,
-`sudo UPB_USER=USUARIO bash ...`).
+`setup_rpi.sh` crea el venv, conserva el `nodes/node_N.env` que ya copiamos, crea la unidad
+`upbchain-node_N` (usuario no root, `EnvironmentFile`, un solo worker), abre con ufw los puertos
+de SSH y de la réplica, y espera hasta 60 s a que `/health` responda. `sudo` debe
+ejecutarse desde la sesión del usuario normal (usa `SUDO_USER`; si no, `sudo UPB_USER=USUARIO bash ...`).
+
+En Bookworm ARM64 con CPython 3.11 instala las versiones fijadas en
+`requirements/rpi-bookworm-arm64-py311.txt` y exige hashes y ruedas binarias. Para actualizar solo
+las dependencias de Python en ese entorno:
+
+```bash
+venv/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements/rpi-bookworm-arm64-py311.txt
+```
+
+Las instalaciones en otras plataformas usan `requirements.txt`. Al modificar las dependencias
+directas, regenere el archivo de Bookworm con `uv` desde la raíz del proyecto:
+
+```bash
+uv --no-config pip compile requirements.txt --default-index https://pypi.org/simple \
+  --python-version 3.11 --python-platform aarch64-manylinux_2_36 --only-binary :all: \
+  --generate-hashes --no-strip-extras --annotation-style line \
+  -o requirements/rpi-bookworm-arm64-py311.txt
+```
+
+Verifique el archivo regenerado en un venv nuevo de Bookworm ARM64 para que pip compruebe
+los hashes de todos los paquetes. Las dos réplicas de una misma Pi usan el mismo venv.
 
 Pi 1:
 
@@ -234,7 +254,7 @@ y 300 s con freno y guarda la curva de temperatura y el hash rate en `docs/medic
 | Parar / arrancar una réplica | `sudo systemctl stop upbchain-node_1` / `start` |
 | Reiniciar las 2 de una Pi | `sudo systemctl restart upbchain-node_1 upbchain-node_2` |
 | Ver registros | `journalctl -u upbchain-node_1 -f` |
-| Actualizar el código | `cd ~/upb-chain && git pull` y reiniciar las réplicas (venv: `venv/bin/pip install -r requirements.txt`) |
+| Actualizar el código | `cd ~/upb-chain && git pull`, actualizar las dependencias como se indica en la sección 5 y reiniciar las réplicas |
 | Cambiar un valor de `.env` | editar `nodes/node_N.env` y reiniciar esa réplica |
 
 ## 9. Solución de problemas
