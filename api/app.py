@@ -212,6 +212,7 @@ class NodeState:
     pbft_transport: Optional[PBFTTransport] = None
     anchors: Optional[AnchorService] = None   # idea 3: anclaje público (None = apagado)
     federated: Optional[_fed.FederadoIA] = None   # idea 6: IA federada (None = apagada)
+    anomaly_training_task: Optional[asyncio.Task[dict]] = None
 
     # ── IA federada (idea 6): resúmenes y banderas entre nodos; no es consenso ──
     def federated_sync(self) -> dict:
@@ -2261,18 +2262,18 @@ async def get_analytics(node: NodeState = Depends(get_node)) -> JSONResponse:
         raise
 
 
-@router.post("/ai/train", dependencies=[Depends(require_admin)])
+@router.post("/ai/train", dependencies=[Depends(require_admin)],
+             responses={503: {"description": "Ya hay un entrenamiento en curso"}})
 async def train_anomaly_detector(node: NodeState = Depends(get_node)):
-    all_txs = []
-    for block in node.blockchain.chain:
-        all_txs.extend(block.transactions)
-    result = node.tx_anomaly_detector.train(all_txs)
-    if result.get("trained"):
-        node.tx_anomaly_detector.save(node.anomaly_model_path)
-        result["model_path"] = str(node.anomaly_model_path)
-        if node.federated is not None:
-            result["federado"] = node.federated_sync()["enviados"]
-    return result
+    if node.anomaly_training_task is not None:
+        raise HTTPException(503, "Ya hay un entrenamiento en curso", headers={"Retry-After": "1"})
+    trabajo = asyncio.create_task(_entrenar_detector(node))
+    node.anomaly_training_task = trabajo
+    try:
+        return await asyncio.shield(trabajo)
+    except asyncio.CancelledError:
+        trabajo.add_done_callback(_registrar_error_entrenamiento)
+        raise
 
 
 @router.get("/ai/federated")
@@ -2293,6 +2294,40 @@ async def federated_sync(node: NodeState = Depends(get_node)):
 @router.get("/ai/anomaly/stats")
 async def anomaly_stats(node: NodeState = Depends(get_node)):
     return node.tx_anomaly_detector.get_stats()
+
+
+def _ajustar_y_guardar_detector(node: NodeState, candidato: TransactionAnomalyDetector) -> dict:
+    # El historial puede avanzar o reorganizarse mientras se ajusta el detector.
+    with node.blockchain._lock:
+        bloques = list(node.blockchain.chain)
+    result = candidato.train([tx for bloque in bloques for tx in bloque.transactions])
+    if result.get("trained"):
+        candidato.save(node.anomaly_model_path)
+    return result
+
+
+async def _entrenar_detector(node: NodeState) -> dict:
+    try:
+        anterior = node.tx_anomaly_detector
+        candidato = TransactionAnomalyDetector(anterior.contamination, anterior.threshold)
+        result = await asyncio.to_thread(_ajustar_y_guardar_detector, node, candidato)
+        if result.get("trained"):
+            # La inferencia conserva el modelo anterior hasta guardar el nuevo.
+            # Las admisiones durante el ajuste ya quedaron registradas en este contexto.
+            candidato.context = anterior.context
+            node.tx_anomaly_detector = candidato
+            result["model_path"] = str(node.anomaly_model_path)
+            if node.federated is not None:
+                node.federated.set_local(candidato.federated_summary())
+                result["federado"] = await asyncio.to_thread(node.federated_send_summary)
+        return result
+    finally:
+        node.anomaly_training_task = None
+
+
+def _registrar_error_entrenamiento(trabajo: asyncio.Task[dict]) -> None:
+    if not trabajo.cancelled() and (error := trabajo.exception()) is not None:
+        logger.error("Falló el entrenamiento tras cancelarse la solicitud", exc_info=error)
 
 
 # ── Endpoints: seguridad ──────────────────────────────────────────────────────
@@ -2486,6 +2521,8 @@ def create_app(settings: Optional[Settings] = None,
         logger.info(f"UPB-Chain nodo {settings.node_id} iniciado ({settings.consensus})")
         yield
         node.mining_stop.set()
+        if (trabajo := node.anomaly_training_task) is not None:
+            await asyncio.gather(asyncio.shield(trabajo), return_exceptions=True)
         if node.pbft is not None:
             node.pbft.stop()
             node.pbft_transport.stop()

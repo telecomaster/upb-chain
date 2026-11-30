@@ -139,6 +139,11 @@ Flujos de trabajo y orden de dependencias:
     responde 503 con `Retry-After: 1` mientras está ocupado. El informe se arma fuera del ciclo de
     la API con una vista coherente de bloques y emisores. La regresión comprueba que `/health`
     sigue disponible y que cancelar el cliente no libera el cupo antes de terminar.
+  - [x] **Concurrencia de entrenamiento.** `POST /ai/train` admite un ajuste por nodo y responde
+    503 con `Retry-After: 1` si está ocupado. El ajuste y el guardado se ejecutan fuera del ciclo
+    de la API. El nodo conserva el modelo anterior hasta guardar el nuevo y mantiene el contexto
+    de las transacciones recibidas durante el ajuste. Si el cliente cancela, el trabajo conserva
+    el cupo hasta terminar.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer
   `hardening.py` y `eclipse.py` en `/security/*` o eliminarlos.
 - [x] **P1-8 Almacenamiento a prueba de cortes.** Escritura atómica de `chain.json` (temporal +

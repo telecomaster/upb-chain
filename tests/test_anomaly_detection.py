@@ -3,13 +3,16 @@ import os
 
 os.environ.setdefault("NODE_PORT", "0")
 
+import asyncio
 import copy
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sklearn.ensemble import IsolationForest
 
 from ai.anomaly.dataset import extraer_matriz, generar_dataset
 from ai.anomaly.detector import BlockAnomalyDetector, TransactionAnomalyDetector
@@ -133,19 +136,174 @@ async def test_tx_marcada_genera_alerta_anomaly_por_api(client, node):
     assert any(a["event_type"] == "ANOMALY" for a in r2.json()["alerts"])
 
 
+def _registro_firmado(firmante, nonce, indice):
+    tx = Transaction(
+        type=TransactionType.DATA_RECORD, sender=firmante.address, recipient="REGISTRO-SINTETICO",
+        payload={"indice": indice}, fee=0, nonce=nonce,
+    )
+    tx.sign(firmante.private_key_hex)
+    return tx.to_dict()
+
+
+async def _confirmar_registros(client, node, cantidad):
+    firmantes = [Wallet.generate(), Wallet.generate()]
+    for i in range(cantidad):
+        tx = _registro_firmado(firmantes[i % 2], i // 2 + 1, i)
+        respuesta = await client.post("/transactions", json=tx)
+        assert respuesta.status_code == 200, respuesta.text
+    confirmadas = 0
+    while confirmadas < cantidad:
+        respuesta = await client.post("/blocks/mine", headers=_admin_headers(node))
+        assert respuesta.status_code == 200, respuesta.text
+        lote = len(respuesta.json()["block"]["transactions"])
+        assert lote > 0
+        confirmadas += lote
+    assert confirmadas == cantidad
+
+
+def _pausar_ajuste(monkeypatch):
+    ciclo = asyncio.get_running_loop()
+    iniciado = asyncio.Event()
+    liberar = threading.Event()
+    ajuste = IsolationForest.fit
+
+    def ajustar(estimador, *args, **kwargs):
+        ciclo.call_soon_threadsafe(iniciado.set)
+        liberar.wait(timeout=3)
+        return ajuste(estimador, *args, **kwargs)
+
+    monkeypatch.setattr(IsolationForest, "fit", ajustar)
+    return iniciado, liberar
+
+
+def _comprobar_modelo_guardado(node, muestras):
+    detector = TransactionAnomalyDetector()
+    assert detector.load(node.anomaly_model_path)
+    assert detector.get_stats()["training_samples"] == muestras
+
+
 @pytest.mark.asyncio
-async def test_ai_train_guarda_modelo_y_se_carga(client, node, tmp_path):
-    from types import SimpleNamespace
-    regs = generar_dataset(2, **PEQUENO)
-    falsa = SimpleNamespace(chain=[SimpleNamespace(transactions=[r.tx for r in regs])])
-    ruta = tmp_path / "models" / "tx_iforest.joblib"
-    node.blockchain = falsa
-    node.anomaly_model_path = ruta
-    node.tx_anomaly_detector = TransactionAnomalyDetector()
+async def test_ai_train_guarda_modelo_y_se_carga(client, node, monkeypatch):
+    monkeypatch.setattr(TransactionAnomalyDetector, "MIN_SAMPLES", 4)
+    await _confirmar_registros(client, node, 4)
     r = await client.post("/ai/train", headers=_admin_headers(node))
     assert r.status_code == 200, r.text
-    assert r.json()["trained"] and ruta.exists()
-    assert TransactionAnomalyDetector().load(ruta)
+    assert r.json()["trained"] is True
+    assert r.json()["model_path"] == str(node.anomaly_model_path)
+    _comprobar_modelo_guardado(node, r.json()["samples"])
+
+
+@pytest.mark.asyncio
+async def test_ai_train_permite_salud_y_limita_trabajo_por_nodo(client, node, tmp_path, monkeypatch):
+    await _confirmar_registros(client, node, TransactionAnomalyDetector.MIN_SAMPLES)
+    otra_app = make_app(tmp_path, nombre="otro-nodo")
+    iniciado, liberar = _pausar_ajuste(monkeypatch)
+    cabeceras = _admin_headers(node)
+    tarea = asyncio.create_task(client.post("/ai/train", headers=cabeceras))
+    try:
+        await asyncio.wait_for(iniciado.wait(), timeout=5)
+        salud = await client.get("/health")
+        assert salud.status_code == 200 and salud.json()["status"] == "ok"
+        assert not tarea.done(), "La sonda de salud respondió después del entrenamiento"
+
+        stats = await client.get("/ai/anomaly/stats")
+        assert stats.json()["is_trained"] is False
+        firmante = Wallet.generate()
+        registro = _registro_firmado(firmante, 1, 1000)
+        admitida = await client.post("/transactions", json=registro)
+        assert admitida.status_code == 200, admitida.text
+
+        ocupada = await client.post("/ai/train", headers=cabeceras)
+        assert ocupada.status_code == 503
+        assert ocupada.headers["Retry-After"] == "1"
+
+        async with AsyncClient(transport=ASGITransport(app=otra_app), base_url="http://127.0.0.1") as otro:
+            independiente = await otro.post("/ai/train", headers=_admin_headers(otra_app.state.node))
+            assert independiente.status_code == 200
+            assert independiente.json()["reason"] == "insufficient_data"
+        assert not tarea.done()
+    finally:
+        liberar.set()
+        respuesta = await asyncio.wait_for(tarea, timeout=5)
+
+    assert respuesta.status_code == 200 and respuesta.json()["trained"] is True
+    stats = await client.get("/ai/anomaly/stats")
+    assert stats.json()["training_samples"] == respuesta.json()["samples"]
+    _comprobar_modelo_guardado(node, respuesta.json()["samples"])
+    siguiente = await client.post("/transactions", json=_registro_firmado(firmante, 2, 1001))
+    assert siguiente.status_code == 200, siguiente.text
+    assert siguiente.json()["anomaly"]["features"]["sender_rate"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ai_train_conserva_cupo_y_publica_tras_cancelar(client, node, monkeypatch):
+    monkeypatch.setattr(TransactionAnomalyDetector, "MIN_SAMPLES", 4)
+    await _confirmar_registros(client, node, 4)
+    iniciado, liberar = _pausar_ajuste(monkeypatch)
+    cabeceras = _admin_headers(node)
+    tarea = asyncio.create_task(client.post("/ai/train", headers=cabeceras))
+
+    try:
+        await asyncio.wait_for(iniciado.wait(), timeout=5)
+        assert not tarea.done()
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(tarea, timeout=5)
+
+        ocupada = await client.post("/ai/train", headers=cabeceras)
+        assert ocupada.status_code == 503
+        assert ocupada.headers["Retry-After"] == "1"
+        assert not node.anomaly_model_path.exists()
+    finally:
+        liberar.set()
+        if not tarea.done():
+            await asyncio.wait_for(tarea, timeout=5)
+
+    async def esperar_publicacion():
+        while True:
+            stats = (await client.get("/ai/anomaly/stats")).json()
+            if stats["is_trained"]:
+                return stats["training_samples"]
+            await asyncio.sleep(0.01)
+
+    muestras = await asyncio.wait_for(esperar_publicacion(), timeout=5)
+    _comprobar_modelo_guardado(node, muestras)
+    reentrenada = await client.post("/ai/train", headers=cabeceras)
+    assert reentrenada.status_code == 200
+    assert reentrenada.json()["samples"] == muestras
+
+
+@pytest.mark.asyncio
+async def test_ai_train_conserva_modelo_si_falla_guardado(client, fastapi, node, monkeypatch):
+    monkeypatch.setattr(TransactionAnomalyDetector, "MIN_SAMPLES", 4)
+    await _confirmar_registros(client, node, 4)
+    cabeceras = _admin_headers(node)
+    previo = await client.post("/ai/train", headers=cabeceras)
+    assert previo.status_code == 200 and previo.json()["trained"] is True
+    muestras = previo.json()["samples"]
+    modelo_previo = node.anomaly_model_path.read_bytes()
+    await _confirmar_registros(client, node, 1)
+
+    reemplazar = Path.replace
+
+    def fallar_reemplazo(origen, destino):
+        if destino == node.anomaly_model_path:
+            raise OSError("Fallo sintético al guardar el modelo")
+        return reemplazar(origen, destino)
+
+    transporte = ASGITransport(app=fastapi, raise_app_exceptions=False)
+    async with AsyncClient(transport=transporte, base_url="http://127.0.0.1") as ac:
+        with monkeypatch.context() as parche:
+            parche.setattr(Path, "replace", fallar_reemplazo)
+            fallida = await ac.post("/ai/train", headers=cabeceras)
+        assert fallida.status_code == 500
+
+    assert node.anomaly_model_path.read_bytes() == modelo_previo
+    stats = await client.get("/ai/anomaly/stats")
+    assert stats.json()["training_samples"] == muestras
+    reintento = await client.post("/ai/train", headers=cabeceras)
+    assert reintento.status_code == 200 and reintento.json()["samples"] == muestras + 1
+    _comprobar_modelo_guardado(node, muestras + 1)
 
 
 def _admin_headers(node):
