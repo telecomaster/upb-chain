@@ -99,8 +99,14 @@ async function refrescar() {
   } catch { /* opcional */ }
   try {
     const c = await obtener(`/credentials/student/${direccion}`);
-    $('credenciales').replaceChildren(...c.credentials.map((x) =>
-      li(`${x.degree || x.credential_id} (${x.status || ''})`)));
+    $('credenciales').replaceChildren(...c.credentials.map((x) => {
+      const fila = li(`${x.degree || x.credential_id} (${x.status || ''}) `);
+      const enlace = document.createElement('a');
+      enlace.href = `/credentials/${encodeURIComponent(x.credential_id)}/diploma`;
+      enlace.textContent = 'Descargar diploma firmado sin nota';
+      fila.append(enlace);
+      return fila;
+    }));
   } catch { /* opcional */ }
 }
 // Catálogo (P2-12): "Canjear" rellena el formulario con el ítem; la firma sigue siendo local.

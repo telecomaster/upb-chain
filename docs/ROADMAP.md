@@ -205,6 +205,11 @@ Flujos de trabajo y orden de dependencias:
 
 ## Qué ve cada usuario
 
+- [x] **Diploma portátil (seguimiento de P2-3).** Descarga desde la billetera de la emisión
+  firmada sin nota. El empleador comprueba la firma fuera del dashboard y consulta por separado
+  el estado vigente. Pruebas de manipulación, desconexión y revocación en
+  `tests/test_diploma_portatil.py`. [Guía de uso](credenciales_vc.md).
+
 | Usuario | Tras P0 | Tras P1 | Tras P2 |
 | --- | --- | --- | --- |
 | Estudiante | — | Billetera, saldo, insignias, credenciales, transferir, votar, QR | Usa contratos de compañeros |

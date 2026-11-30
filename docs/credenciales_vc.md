@@ -8,6 +8,48 @@ El formato está *alineado con* W3C Verifiable Credentials Data Model 2.0, Open 
 Código: `blockchain/contracts/vc_export.py` (funciones puras), endpoints en `api/app.py`,
 verificador independiente `scripts/verificar_vc.py` (solo biblioteca estándar; no importa `blockchain`).
 
+## Compartir un diploma firmado sin revelar la nota
+
+En **Billetera → Credenciales**, el estudiante elige **Descargar diploma firmado sin nota**
+y envía ese JSON al empleador. El archivo también se descarga desde
+`GET /credentials/{id}/diploma` después de confirmar la emisión. Contiene la transacción
+`CREDENTIAL_ISSUE` original, firmada por el emisor, con título, programa, fecha y dirección
+del estudiante. El nombre y la nota quedan en el registro privado del estudiante. El diploma
+solo lleva el compromiso criptográfico de esos campos. Las emisiones existentes se pueden
+descargar sin volver a firmarlas. El archivo usa el formato nativo de UPB-Chain.
+
+El empleador obtiene la dirección pública del emisor por un canal institucional de confianza
+y ejecuta desde la raíz del proyecto:
+
+```powershell
+venv\Scripts\python.exe -m scripts.verificar_diploma diploma.json --emisor DIRECCION_DEL_EMISOR
+venv\Scripts\python.exe -m scripts.verificar_diploma diploma.json --emisor DIRECCION_DEL_EMISOR --nodo URL_DEL_NODO_DE_CONFIANZA
+```
+
+La primera orden comprueba localmente la firma, el contenido y la correspondencia con el
+emisor esperado. La segunda consulta además el ID de la credencial en el nodo elegido y
+contrasta la transacción de emisión. El estado de cadena depende de ese nodo. Un archivo
+auténtico puede seguir circulando después de una revocación. El código de salida es 0 para
+firma verificada y estado confirmado, 3 para firma verificada con estado desconocido y 1
+para rechazo o estado no vigente. El archivo por sí solo identifica al estudiante por su
+dirección de billetera.
+
+El QR público abre un resumen con el título, la institución, la fecha y el estado actual.
+El empleador puede desplegar el programa y el registro en cadena. Esta presentación toma
+como referencia el [visor de Europass](https://europass.europa.eu/en/stakeholders/european-digital-credentials/using-european-digital-credentials-learning).
+En Europass, el titular también puede elegir una fecha límite para un enlace compartido.
+En UPB, el QR identifica un registro público permanente. Un enlace temporal tendría sentido
+para una presentación privada elegida por el estudiante; su vencimiento limitaría el acceso
+al enlace y las copias ya descargadas seguirían en poder de sus destinatarios.
+
+Para interoperar con terceros, el siguiente ensayo es firmar la VC con una biblioteca que
+implemente un formato de prueba aceptado por Open Badges y pasar el diploma de prueba por
+el [sistema de pruebas de 1EdTech](https://certification.imsglobal.org/certification/verifiable-credentials/org.1edtech.ob.v3p0.testspec/instructions).
+La firma de la transacción cubre los campos nativos; los verificadores de otros formatos
+requieren una prueba sobre el documento exportado. Una prueba de integración con
+[Blockcerts](https://github.com/blockchain-certificates/cert-issuer) debería emitir una
+credencial de muestra y verificarla con su Universal Verifier.
+
 ## did:web de la UPB
 
 `GET /.well-known/did.json` publica el documento DID. Dominio: `DID_WEB_DOMAIN` (p. ej.

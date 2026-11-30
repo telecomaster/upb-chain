@@ -1694,6 +1694,20 @@ def _vc_de(node: NodeState, request: Request, credential_id: str, disclosure=Non
                               disclosure=disclosure)
 
 
+@router.get("/credentials/{credential_id}/diploma")
+async def descargar_diploma(credential_id: str, node: NodeState = Depends(get_node)):
+    """Descarga la emisión firmada con los campos públicos y el compromiso de los privados."""
+    cred = _credentials(node).get(credential_id)
+    ubicacion = node.blockchain.locate_transaction(cred.tx_hash) if cred else None
+    if ubicacion is None:
+        raise HTTPException(404, "Credencial no confirmada en la cadena")
+    bloque, posicion = ubicacion
+    tx = Transaction.from_dict(bloque.transactions[posicion]).to_dict()
+    return Response(content=json.dumps(tx), media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="diploma-{credential_id}.json"',
+    })
+
+
 @router.get("/credentials/{credential_id}/vc")
 async def credential_vc(credential_id: str, request: Request, node: NodeState = Depends(get_node)):
     """VC (alineada con VC 2.0 / Open Badges 3.0) sin ``proof`` propio y con el ancla en cadena."""
@@ -1786,7 +1800,7 @@ dl{{margin:16px 0 0}}dt{{font-size:.75rem;color:#6b7280;margin-top:10px}}
 dd{{margin:0;word-break:break-all}}</style></head>
 <body><main><div class="card">
 <p style="margin:0;color:#6b7280">UPB-Chain · Verificación de credencial</p>
-<h1 class="v">{verdict}</h1><p>{reason}</p><dl>{rows}</dl></div></main></body></html>"""
+<h1 class="v">{verdict}</h1><p>{reason}</p><dl>{resumen}</dl>{detalles}</div></main></body></html>"""
 
 
 @router.get("/verify/{credential_id}", response_class=HTMLResponse)
@@ -1795,21 +1809,28 @@ async def verify_page(credential_id: str, node: NodeState = Depends(get_node)):
     node.counters.inc("verificaciones_locales")
     st = _estado_publico(node, credential_id)
     cred = st.get("credential") or {}
-    campos = [("ID", credential_id), ("Emisor", cred.get("issuer_address")),
-              ("Tipo", cred.get("credential_type")), ("Título", cred.get("degree")),
-              ("Fecha de emisión", cred.get("issue_date")),
-              ("Raíz del compromiso (datos personales)", cred.get("fields_root")),
-              ("Bloque", st.get("block_index")),
-              ("Confirmaciones", st.get("confirmations") if cred else None)]
-    rows = "".join(f"<dt>{html.escape(k)}</dt><dd>{html.escape(str(v))}</dd>"
-                   for k, v in campos if v is not None and v != "")
+    def filas(campos):
+        return "".join(f"<dt>{html.escape(k)}</dt><dd>{html.escape(str(v))}</dd>"
+                       for k, v in campos if v is not None and v != "")
+
+    resumen = filas([("Título", cred.get("degree")), ("Institución", cred.get("institution")),
+                     ("Fecha de emisión", cred.get("issue_date")), ("ID", credential_id)])
+    detalles = ""
+    if cred:
+        academicos = filas([("Programa", cred.get("program")), ("Tipo", cred.get("credential_type")),
+                            ("Fecha de expiración", cred.get("expiry_date"))])
+        registro = filas([("Emisor", cred.get("issuer_address")),
+                          ("Raíz del compromiso (datos personales)", cred.get("fields_root")),
+                          ("Bloque", st.get("block_index")), ("Confirmaciones", st.get("confirmations"))])
+        detalles = (f"<details><summary>Detalles académicos</summary><dl>{academicos}</dl></details>"
+                    f"<details><summary>Registro en cadena</summary><dl>{registro}</dl></details>")
     motivo = st["reason"]
     if st.get("pending_revocation"):
         # La revocación ya está en el mempool: el empleador debe saberlo antes de que se mine.
         motivo += ". ⚠ Revocación pendiente de minado: el emisor ya pidió revocarla."
     body = _VERIFY_PAGE.format(
         color=_VERIFY_COLORS.get(st["status"], "#4b5563"),
-        verdict=html.escape(st["verdict"]), reason=html.escape(motivo), rows=rows)
+        verdict=html.escape(st["verdict"]), reason=html.escape(motivo), resumen=resumen, detalles=detalles)
     return HTMLResponse(body, status_code=404 if st["status"] == "NOT_FOUND" else 200)
 
 
