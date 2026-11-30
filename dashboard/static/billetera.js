@@ -8,6 +8,7 @@ const CLAVE_ALMACEN = 'upb_wallet_v1';
 const ITER = 210000;
 let llave = null;      // llave privada en memoria (hex), solo mientras la página está abierta
 let direccion = null;
+let borrados = 0;      // invalida operaciones pendientes al olvidar la billetera
 
 function estado(msg, error = false) {
   $('estado').textContent = msg;
@@ -37,8 +38,10 @@ function leer() {
 }
 
 async function instalarBilletera(candidata, clave, creando) {
+  const inicio = borrados;
   const cifrada = await cifrar(candidata, clave);
   async function guardarYActivar() {
+    if (inicio !== borrados) return;
     let anterior;
     try {
       anterior = localStorage.getItem(CLAVE_ALMACEN);
@@ -171,20 +174,39 @@ $('btn-crear').onclick = () => protegido(async () => {
   await instalarBilletera(randomPrivateKey(), c, true);
 });
 $('btn-abrir').onclick = () => protegido(async () => {
+  const inicio = borrados;
   const c = claveIngresada();
   const t = leer();
   if (!t) throw new Error('No hay billetera guardada en este navegador.');
-  try { llave = await descifrar(t, c); } catch { throw new Error('Contraseña incorrecta o datos dañados.'); }
+  let abierta;
+  try { abierta = await descifrar(t, c); } catch { throw new Error('Contraseña incorrecta o datos dañados.'); }
+  if (inicio !== borrados) return;
+  llave = abierta;
   mostrarCuenta();
   estado('Billetera abierta.');
 });
 $('btn-borrar').onclick = () => {
   if (!confirm('Se borrará la llave guardada en este navegador. Sin copia de respaldo no se puede recuperar.')) return;
-  try { localStorage.removeItem(CLAVE_ALMACEN); } catch { /* sin almacenamiento */ }
+  borrados++;
   llave = null; direccion = null;
+  $('llave-export').textContent = '';
+  $('llave-export').classList.add('oculto');
+  $('llave-import').value = '';
+  $('clave').value = '';
+  $('ev-qr').textContent = '';
+  $('ev-url').textContent = '';
+  $('ev-resultado').classList.add('oculto');
+  clearInterval(sondeoEvento);
   $('sec-cuenta').classList.add('oculto'); $('sec-tx').classList.add('oculto');
   $('sec-emisor').classList.add('oculto');
-  estado('Llave olvidada.');
+  try {
+    localStorage.removeItem(CLAVE_ALMACEN);
+    if (localStorage.getItem(CLAVE_ALMACEN) === null) {
+      estado('Llave olvidada.');
+      return;
+    }
+  } catch { /* El navegador puede bloquear el borrado o su comprobación. */ }
+  estado('Sesión cerrada. No se pudo confirmar el borrado de la copia guardada en este navegador.', true);
 };
 $('btn-importar').onclick = () => protegido(async () => {
   const c = claveIngresada();
@@ -223,11 +245,10 @@ $('btn-enviar').onclick = () => protegido(async () => {
   refrescar();
 });
 
-// Código de evento (P1-12): /billetera?evento=<id>&k=<llave del evento>. La llave sale de la URL
-// (queda solo en memoria) y se firma, con la dirección del estudiante, el reclamo del código.
+// El navegador conserva el fragmento en el cliente. Se aceptan también los QR ya impresos.
 const params = new URLSearchParams(location.search);
 const eventoId = params.get('evento');
-const eventoLlave = params.get('k');
+const eventoLlave = new URLSearchParams((location.hash || '').slice(1)).get('k') || params.get('k');
 if (eventoId && eventoLlave) {
   try { history.replaceState(null, '', location.pathname + '?evento=' + encodeURIComponent(eventoId)); } catch { /* sin historial */ }
   $('sec-evento').classList.remove('oculto');
@@ -278,6 +299,7 @@ async function sondearEvento(codeId) {
   sondeoEvento = setInterval(leerEstado, 5000);
 }
 $('btn-ev-crear').onclick = () => protegido(async () => {
+  const inicio = borrados;
   if (!llave) throw new Error('Abre o crea tu billetera de emisor primero.');
   const entero = (id) => {
     const n = Number($(id).value);
@@ -297,7 +319,8 @@ $('btn-ev-crear').onclick = () => protegido(async () => {
   const cuerpo = await r.json().catch(() => ({}));
   $('resultado').textContent = JSON.stringify(cuerpo, null, 2);
   if (!r.ok) throw new Error(cuerpo.detail || `Error HTTP ${r.status}`);
-  const url = `${location.origin}/billetera?evento=${encodeURIComponent(codeId)}&k=${clave.priv}`;
+  if (inicio !== borrados) return;
+  const url = `${location.origin}/billetera?evento=${encodeURIComponent(codeId)}#k=${clave.priv}`;
   $('ev-titulo').textContent = `${motivo} (${codeId})`;
   $('ev-url').textContent = url;
   dibujarQr(url);

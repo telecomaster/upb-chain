@@ -1260,7 +1260,7 @@ async def create_event_code(request: EventCodeRequest, http: Request,
     _submit_contract_tx(node, tx)
     base = (node.settings.public_base_url or str(http.base_url)).rstrip("/")
     secreto = _llave_cruda(event_key.private_key_hex)
-    claim_url = f"{base}/billetera?{urlencode({'evento': code_id, 'k': secreto})}"
+    claim_url = f"{base}/billetera?{urlencode({'evento': code_id})}#{urlencode({'k': secreto})}"
     buf = io.BytesIO()
     qrcode.make(claim_url).save(buf, format="PNG")
     return {"status": "PENDING", "tx_id": tx.tx_id, "code_id": code_id,

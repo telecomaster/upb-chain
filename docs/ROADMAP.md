@@ -20,6 +20,17 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 **Espíritu del proyecto:** construido desde cero, explicable en un paper, ejecutable en una RPi 5,
 útil para enseñar. Las mejoras deben respetar eso.
 
+## Seguimiento de la revisión de seguridad (2026-11-30)
+
+- [x] Reemplazo de billetera y presentación de transacciones. Las dos regresiones pasan. Las cuatro réplicas sirvieron los archivos de `06dea84` y coincidieron en el bloque certificado de altura 2.
+- [x] **Billetera y códigos de evento.** «Olvidar» limpia la llave visible, cierra la sesión e informa si el borrado de la copia guardada no se pudo verificar. Ambos generadores de QR ponen el secreto en el fragmento. Las regresiones cubren el borrado fallido, operaciones pendientes, el enlace del API y el reclamo desde enlaces nuevos y anteriores.
+- [ ] **Transferencias.** Validar la dirección de destino, mostrar destino, importe y red antes de firmar y vincular la firma a la red. Acordar la activación de las nuevas reglas y probar la lectura del historial anterior.
+- [ ] **Dashboard.** Revisar los usos restantes de `innerHTML` en la tabla de bloques, el QR de credenciales y los resultados de simulaciones. Las regresiones actuales cubren el detalle de bloque y las transacciones pendientes.
+- [ ] **Anclaje OpenTimestamps.** Restringir calendarios y redirecciones a destinos HTTPS autorizados y verificar la prueba antes de presentar un anclaje como confirmado en Bitcoin.
+- [ ] **Carga y actualización.** Acotar el trabajo concurrente de simulación y analítica, medir la latencia de confirmación bajo carga sostenida en LAN, fijar dependencias reproducibles y ensayar actualización, restauración y reversión sobre una copia de la cadena.
+
+**Decisión operativa pendiente.** La universidad debe definir si acepta una pausa de confirmaciones durante la caída de una Pi. Con dos réplicas por equipo, esa caída deja dos votos y el quórum exige tres. Si se exige continuidad ante la pérdida de cualquier equipo, distribuir las cuatro réplicas en cuatro equipos independientes y verificar el servicio durante una caída controlada.
+
 ## Cómo tomar un trabajo
 
 1. Elegir un ID cuyas dependencias estén cerradas y anunciarlo (issue, chat o commit).

@@ -20,6 +20,11 @@ RAIZ = Path(__file__).resolve().parent.parent
 TS = 1700000010
 
 
+@necesita_node
+def test_qr_del_emisor_se_escanea_y_reclama_con_secreto_en_fragmento():
+    subprocess.run([NODE, str(RAIZ / "tests/js/evento_fragmento.mjs")], check=True, timeout=30)
+
+
 def _evento_js(priv=PRIV_RAW, nonce=1, codigo="EV-ñ1", expires=500, ts=TS):
     arg = json.dumps({"priv": priv, "codeId": codigo, "amount": 7, "maxClaims": 3, "expires": expires,
                       "reason": "Feria ñandú", "nonce": nonce, "timestamp": ts})

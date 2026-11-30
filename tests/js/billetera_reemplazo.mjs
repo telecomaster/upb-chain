@@ -22,6 +22,10 @@ globalThis.localStorage = {
     if (fallo === 'cuota') throw new Error('Sin espacio');
     if (fallo !== 'sin escritura') datos.set(k, v);
   },
+  removeItem(k) {
+    if (fallo === 'bloqueado') throw new Error('Almacenamiento bloqueado');
+    if (fallo !== 'sin borrado') datos.delete(k);
+  },
 };
 await import('../../dashboard/static/billetera.js');
 elemento('clave').value = 'contraseña de prueba';
@@ -57,3 +61,24 @@ await click('btn-abrir');
 assert.equal(elemento('direccion').textContent, nuevaCuenta);
 await click('btn-exportar');
 assert.equal(elemento('llave-export').textContent === importada, true);
+aceptar = false;
+await click('btn-borrar');
+assert.ok(datos.has('upb_wallet_v1'));
+assert.ok(elemento('llave-export').textContent === importada);
+aceptar = true;
+for (fallo of ['bloqueado', 'sin borrado', '']) {
+  elemento('clave').value = 'contraseña de prueba';
+  await click('btn-abrir');
+  await click('btn-exportar');
+  elemento('llave-import').value = importada;
+  const aperturaPendiente = click('btn-abrir');
+  const creacionPendiente = click('btn-crear');
+  await click('btn-borrar');
+  await Promise.all([aperturaPendiente, creacionPendiente]);
+  assert.ok(!elemento('llave-export').textContent && !elemento('llave-import').value);
+  assert.equal(elemento('clave').value, '');
+  assert.equal(datos.has('upb_wallet_v1'), Boolean(fallo));
+  assert.match(elemento('estado').textContent, fallo ? /no se pudo/i : /olvidada/i);
+  await click('btn-exportar');
+  assert.equal(elemento('llave-export').textContent, '');
+}

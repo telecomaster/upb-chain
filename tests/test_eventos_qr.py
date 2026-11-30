@@ -8,13 +8,16 @@
 - Determinismo: replace_chain, recarga desde disco y reorg.
 """
 import base64
+import io
 import os
+from urllib.parse import parse_qs, urlsplit
 from types import SimpleNamespace
 
 os.environ.setdefault("NODE_PORT", "0")
 
 import pytest
 import pytest_asyncio
+import qrcode
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from httpx import ASGITransport, AsyncClient
@@ -98,8 +101,13 @@ async def _enviar(client, tx):
 async def test_api_crear_reclamar_minar_y_ver_saldo(client, nodo):
     await _emisor(client, nodo)
     codigo = await _ok(await _crear(client, nodo, monto=7, max_claims=3))
-    assert codigo["claim_url"].endswith(f"evento={codigo['code_id']}&k={codigo['event_private_key']}")
-    assert base64.b64decode(codigo["qr_png_base64"]).startswith(b"\x89PNG")
+    enlace = urlsplit(codigo["claim_url"])
+    assert parse_qs(enlace.query) == {"evento": [codigo["code_id"]]}
+    assert parse_qs(enlace.fragment) == {"k": [codigo["event_private_key"]]}
+    assert codigo["event_private_key"] not in enlace._replace(fragment="").geturl()
+    esperado = io.BytesIO()
+    qrcode.make(codigo["claim_url"]).save(esperado, format="PNG")
+    assert base64.b64decode(codigo["qr_png_base64"]) == esperado.getvalue()
     assert (await client.get(f"/tokens/event-codes/{codigo['code_id']}")).status_code == 404  # sin confirmar
     await _minar(client)
     estado = await _ok(await client.get(f"/tokens/event-codes/{codigo['code_id']}"))

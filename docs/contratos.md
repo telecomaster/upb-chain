@@ -345,7 +345,9 @@ que con el premio automático.
 
 **Contra el front-running.** En un mempool público, un código secreto dentro de la TX se
 podría copiar y reenviar a nombre de otro. Por eso el QR lleva la **llave privada efímera** del
-evento (`/billetera?evento=<code_id>&k=<hex>`) y la TX solo lleva `claim_sig`: firma ECDSA de esa
+evento (`/billetera?evento=<code_id>#k=<hex>`). En los QR nuevos el navegador omite el fragmento
+en la petición HTTP. Los QR anteriores con `k` en la consulta siguen funcionando, aunque ese
+formato ya envió el secreto al servidor al abrir el enlace. La TX solo lleva `claim_sig`: firma ECDSA de esa
 llave sobre `UPB-EVENT-CLAIM:v1|<GENESIS_HASH>|<code_id>|<dirección>` (`claim_message`). La firma
 liga el génesis (no sirve en otra red), el código y la dirección del estudiante; copiarla desde
 otra dirección falla. Quien tenga el QR puede reclamar una vez por dirección hasta agotar el
