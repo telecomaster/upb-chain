@@ -9,6 +9,7 @@ const ITER = 210000;
 let llave = null;      // llave privada en memoria (hex), solo mientras la página está abierta
 let direccion = null;
 let borrados = 0;      // invalida operaciones pendientes al olvidar la billetera
+let ultimaLecturaCuenta = 0;
 
 function estado(msg, error = false) {
   $('estado').textContent = msg;
@@ -72,8 +73,18 @@ async function instalarBilletera(candidata, clave, creando) {
 }
 
 // ── Sesión ────────────────────────────────────────────────────────────────────
+function limpiarDatosCuenta() {
+  ultimaLecturaCuenta++;
+  $('saldo').textContent = '-';
+  $('nonce').textContent = '-';
+  $('insignias').textContent = '';
+  $('credenciales').textContent = '';
+}
+
 function mostrarCuenta() {
-  direccion = addressFromPublicKey(publicKeyHex(llave));
+  const nuevaDireccion = addressFromPublicKey(publicKeyHex(llave));
+  if (direccion !== nuevaDireccion) limpiarDatosCuenta();
+  direccion = nuevaDireccion;
   $('direccion').textContent = direccion;
   $('sec-cuenta').classList.remove('oculto');
   $('sec-tx').classList.remove('oculto');
@@ -90,18 +101,27 @@ async function obtener(ruta) {
 
 async function refrescar() {
   if (!direccion) return;
+  const consultada = direccion;
+  const lectura = ++ultimaLecturaCuenta;
   cargarCatalogo();
   try {
-    const cuenta = await obtener(`/accounts/${direccion}`);
+    const cuenta = await obtener(`/accounts/${consultada}`);
+    if (lectura !== ultimaLecturaCuenta) return;
     $('saldo').textContent = cuenta.balance;
     $('nonce').textContent = cuenta.next_nonce;
-  } catch (e) { estado('No se pudo leer la cuenta: ' + e.message, true); }
+  } catch (e) {
+    if (lectura !== ultimaLecturaCuenta) return;
+    estado('No se pudo leer la cuenta: ' + e.message, true);
+  }
   try {
-    const b = await obtener(`/badges/${direccion}`);
+    const b = await obtener(`/badges/${consultada}`);
+    if (lectura !== ultimaLecturaCuenta) return;
     $('insignias').replaceChildren(...b.badges.map((x) => li(`${x.name || x.badge_id}`)));
   } catch { /* opcional */ }
+  if (lectura !== ultimaLecturaCuenta) return;
   try {
-    const c = await obtener(`/credentials/student/${direccion}`);
+    const c = await obtener(`/credentials/student/${consultada}`);
+    if (lectura !== ultimaLecturaCuenta) return;
     $('credenciales').replaceChildren(...c.credentials.map((x) => {
       const fila = li(`${x.degree || x.credential_id} (${x.status || ''}) `);
       if (x.openbadge_available) {
@@ -196,6 +216,8 @@ $('btn-borrar').onclick = () => {
   if (!confirm('Se borrará la llave guardada en este navegador. Sin copia de respaldo no se puede recuperar.')) return;
   borrados++;
   llave = null; direccion = null;
+  $('direccion').textContent = '';
+  limpiarDatosCuenta();
   $('llave-export').textContent = '';
   $('llave-export').classList.add('oculto');
   $('llave-import').value = '';

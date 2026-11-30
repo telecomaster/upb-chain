@@ -49,6 +49,12 @@ def test_crear_e_importar_preservan_la_billetera_hasta_confirmar_y_guardar():
                    cwd=RAIZ, check=True, timeout=60)
 
 
+@necesita_node
+def test_los_enlaces_del_diploma_siguen_la_cuenta_y_actualizacion_vigentes():
+    subprocess.run([NODE, str(RAIZ / "tests/js/billetera_cambio_cuenta.mjs")],
+                   cwd=RAIZ, check=True, timeout=60)
+
+
 def _priv_der_hex(raw_hex: str) -> str:
     key = ec.derive_private_key(int(raw_hex, 16), ec.SECP256K1())
     return key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.TraditionalOpenSSL,
