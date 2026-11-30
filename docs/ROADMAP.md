@@ -229,6 +229,9 @@ Flujos de trabajo y orden de dependencias:
   un dominio y una llave autorizados. [Guía del emisor](emisor_openbadge.md).
 - [x] **Entrega del Open Badge (P2-3).** La billetera descarga el SVG con el JWT firmado
   del emisor. El empleador comprueba la revocación sobre el mismo archivo.
+- [x] **Descarga del Open Badge desde ambas Pi (P2-3).** Un solo directorio de emisión
+  alimenta las réplicas de la LAN. En una cadena de laboratorio, el estudiante cambió
+  de nodo y descargó el mismo SVG; el empleador detectó la revocación en ese archivo.
 
 | Usuario | Tras P0 | Tras P1 | Tras P2 |
 | --- | --- | --- | --- |

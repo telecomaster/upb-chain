@@ -1,0 +1,17 @@
+[Unit]
+Description=Réplica de Open Badges de UPB-Chain (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=nobody
+ExecStart=/usr/bin/python3 /usr/local/lib/upb-chain/replicar_openbadges.py /etc/upb-chain/openbadge-replica-%i.json
+StateDirectory=upbchain-openbadges-%i
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStartSec=45s

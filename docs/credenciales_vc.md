@@ -78,24 +78,78 @@ venv\Scripts\python.exe -m scripts.estado_openbadge $registro @identidad actuali
 ```
 
 Publique la lista antes de entregar el diploma. Para entregar el SVG desde la billetera, cree el directorio
-`<DATA_DIR>/openbadges` del nodo que sirve a los estudiantes. Pase ese directorio existente
+`<DATA_DIR>/openbadges` del nodo de publicación de la red emisora. Pase ese directorio existente
 como segundo argumento de `scripts.emitir_openbadge` en lugar de `diploma.jwt`. El emisor
 genera `<tx_id>.svg` con el JWT firmado dentro del elemento de credencial OB3. Si firma
-en otro equipo, copie el SVG terminado con ese nombre al directorio del nodo. Repita la
-publicación en cada nodo que atienda billeteras; estos archivos se distribuyen fuera de la cadena.
+en otro equipo, entregue el SVG terminado una vez al directorio de publicación. En la LAN,
+las réplicas sincronizan los SVG en segundo plano. Una réplica muestra el enlace cuando
+tiene tanto la emisión confirmada en su cadena como el archivo completo en su directorio.
+Si el estudiante cambia de nodo justo después de la emisión, puede actualizar la billetera
+después de la siguiente sincronización.
 En **Billetera → Credenciales** aparece **Descargar Open Badge firmado (SVG)** cuando el
 archivo está disponible. El empleador abre ese mismo SVG y comprueba la lista vigente.
 Una revocación cambia la lista y conserva el diploma que recibió el estudiante.
 El contenido autenticado es el JWT incrustado. El empleador debe abrir la imagen en un
 verificador Open Badges para comprobar su firma, titular y estado.
 
-En el ensayo LAN del 30 de noviembre de 2026 se creó una billetera estudiantil en Chromium
-en el primer equipo. Un emisor de laboratorio firmó un diploma sintético en una cadena
-aislada y la billetera descargó el SVG. En el segundo equipo, OpenBadgesLib 4.6.5 verificó
-el SVG con la llave del perfil obtenida por HTTPS con un certificado de laboratorio de
-confianza. Aceptó el diploma vigente y rechazó el mismo archivo tras confirmar la revocación
-y publicar la nueva lista. En ambos casos consultó la lista por HTTPS. Se comprobó la
-ausencia del nombre y de la nota privados en la imagen y en el contenido firmado.
+### Configurar la réplica de SVG en una LAN
+
+Elija un directorio de publicación por cadena. En cada equipo, configure los destinos
+con los `DATA_DIR` de las réplicas que comparten el génesis y el consenso del emisor.
+El trabajador añade `openbadges/` a cada destino. La instancia PoW independiente
+usa su propio directorio. La lista de revocación sigue teniendo una sola URL en el
+JWT firmado; el empleador consulta esa URL incluso si descargó el SVG de otra réplica.
+
+Instale [el trabajador](../scripts/replicar_openbadges.py) en
+`/usr/local/lib/upb-chain/replicar_openbadges.py` y las
+[unidades de systemd](../deploy/systemd/) en `/etc/systemd/system/`.
+Cree `/etc/upb-chain/openbadge-replica-pbft.json` en cada equipo. En el equipo
+emisor, use rutas absolutas a los directorios de datos, por ejemplo:
+
+```json
+{"origen": "/srv/upb/emisor", "destinos": ["/srv/upb/replica-local"]}
+```
+
+En otro equipo, configure un origen de solo lectura por rsync. El alias del
+ejemplo representa exclusivamente el directorio de SVG publicados:
+
+```json
+{"remoto": "publicador:./", "config_ssh": "/etc/upb-chain/transporte.conf", "destinos": ["/srv/upb/replica-a", "/srv/upb/replica-b"]}
+```
+
+Use una llave dedicada para el transporte. En el emisor, limite su entrada en
+`authorized_keys` a la dirección privada del receptor con `from=`, desactive
+reenvíos y terminal con `restrict` y fije el comando `rrsync -ro` sobre el
+directorio de publicación. En el receptor, seleccione esa llave con
+`IdentitiesOnly yes` y fije la clave del servidor en el archivo de hosts
+conocidos del servicio. Configure `User=` en un *drop-in* del servicio
+para que el trabajador pueda leer el origen y el nodo pueda leer los SVG creados
+con permisos privados. Cree los subdirectorios `openbadges` de destino y concédales
+escritura mediante `ReadWritePaths=` en ese mismo *drop-in*. Dé al usuario
+del servicio permiso de lectura sobre la configuración JSON y la llave de
+transporte. El servicio mantiene una caché privada para las descargas incrementales.
+
+Ejecute `systemctl daemon-reload` y `systemctl enable --now upbchain-openbadge-replica@pbft.timer`.
+El temporizador vuelve a ejecutar el trabajador unos 15 segundos después de cada intento.
+Un corte de red conserva las descargas ya disponibles. Si dos archivos distintos
+reclaman la misma transacción, el servicio conserva el primero y registra el conflicto
+en `journalctl -u upbchain-openbadge-replica@pbft.service`.
+
+### Verificación en el laboratorio
+
+En el ensayo LAN del 30 de noviembre de 2026, un emisor de laboratorio publicó una sola
+vez el diploma de una cuenta sintética en una cadena aislada. El estudiante descargó
+el SVG desde la billetera en Chromium, abrió la misma cuenta en el segundo nodo y
+repitió la descarga tras ejecutar el trabajador de réplica. Ambos archivos coincidieron
+byte por byte. Una prueba separada del temporizador también reprodujo el SVG íntegro
+desde el directorio de publicación en la LAN. En el segundo equipo, OpenBadgesLib 4.6.5 obtuvo la llave del perfil
+por HTTPS con un certificado de laboratorio de confianza. Aceptó el diploma vigente
+y rechazó el mismo archivo después de que ambos nodos confirmaran la revocación y el
+emisor actualizara la lista firmada. En ambas verificaciones consultó la lista por
+HTTPS. Se comprobó la ausencia del nombre y de la nota en el SVG y en el JWT.
+Al alterar la firma incrustada, el verificador indicó firma inválida. Al desconectar
+el servicio de estado y exigir la consulta de la lista, indicó que no pudo obtenerla
+y dejó el diploma sin verificar.
 
 La lista contiene 131 072 bits y se firma como
 un JWS RS256. SQLite asigna un índice aleatorio persistente por emisión. La lista pública contiene

@@ -204,6 +204,8 @@ async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
     historial = (await client.get(ruta_resumen)).json()
     lista_firmada(True)
     verificar(1, "REVOCADA")
+    assert (await client.get(estudiante_url)).json()["credentials"][0]["openbadge_available"]
+    assert (await client.get(ruta_svg)).content == descarga.content
     assert jwt_diploma.read_text(encoding="utf-8") == token_original
     historial["credentials"][0]["status"] = "CONFIRMED"
     datos = lista_firmada(True)
