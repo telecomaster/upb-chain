@@ -1,6 +1,7 @@
 """El mismo diploma descargado mantiene su firma antes y después de la revocación."""
 import asyncio
 import json
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -14,10 +15,16 @@ from tests.test_credentials_chain import (
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_compartir_diploma(client, nodo, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("desfase", [None, -11], ids=["sin-vencimiento", "vencimiento-con-zona"])
+async def test_compartir_diploma(client, nodo, tmp_path, monkeypatch, capsys, desfase):
     emisor, estudiante = Wallet.generate(), Wallet.generate()
     await _registrar(client, emisor)
-    emision = await _emitir(client, emisor, estudiante, _datos())
+    datos = _datos()
+    if desfase is not None:
+        vigencia = datetime.now(timezone.utc) + timedelta(hours=2)
+        datos["expiry_date"] = vigencia.astimezone(timezone(timedelta(hours=desfase))).isoformat()
+    emision = await _emitir(client, emisor, estudiante, datos)
+    assert emision.status_code == 200, emision.text
     cid = emision.json()["credential_id"]
     ruta = f"/credentials/{cid}/diploma"
     assert (await client.get(ruta)).status_code == 404
@@ -26,7 +33,19 @@ async def test_compartir_diploma(client, nodo, tmp_path, monkeypatch, capsys):
     assert descarga.status_code == 200
     assert "attachment" in descarga.headers["content-disposition"]
     assert all(s not in descarga.text for s in ("grade", "Carla Rojas", "salts", "private_record"))
-    pagina = (await client.get(f"/verify/{cid}")).text
+    publica = await client.get(f"/public/credentials/verify/{cid}")
+    assert publica.status_code == 200, publica.text
+    assert publica.json() == {
+        "status": "CONFIRMED", "valid": True, "pending_revocation": False,
+        "tx_id": descarga.json()["tx_id"],
+    }
+    respuesta = await client.get(f"/verify/{cid}")
+    assert respuesta.status_code == 200, respuesta.text
+    pagina = respuesta.text
+    assert '<h1 class="v">VÁLIDA</h1>' in pagina
+    if desfase is not None:
+        assert descarga.json()["payload"]["expiry_date"] == datos["expiry_date"]
+        assert datos["expiry_date"] in pagina
     resumen, detalles = pagina.split("<details>", 1)
     assert descarga.json()["payload"]["degree"] in resumen
     assert "Detalles académicos" in detalles and descarga.json()["payload"]["program"] in detalles
@@ -77,3 +96,57 @@ async def test_compartir_diploma(client, nodo, tmp_path, monkeypatch, capsys):
     archivo.write_text(duplicado, encoding="utf-8")
     assert main(args) == 1
     assert "claves duplicadas" in capsys.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("dias", "estado", "veredicto"), [
+    (None, "EXPIRED", "EXPIRADA"),
+    (-1, "EXPIRED", "EXPIRADA"),
+    (1, "CONFIRMED", "VÁLIDA"),
+], ids=["vencida-con-zona", "fecha-vencida", "fecha-vigente"])
+async def test_verificar_vencimiento_diploma(client, tmp_path, monkeypatch, capsys, dias,
+                                             estado, veredicto):
+    emisor, estudiante = Wallet.generate(), Wallet.generate()
+    await _registrar(client, emisor)
+    if dias is None:
+        vencimiento = datetime.now(timezone.utc) - timedelta(hours=2)
+        fecha = vencimiento.astimezone(timezone(timedelta(hours=13))).isoformat()
+    else:
+        fecha = (date.today() + timedelta(days=dias)).isoformat()
+    emision = await _emitir(client, emisor, estudiante, _datos(expiry_date=fecha))
+    assert emision.status_code == 200, emision.text
+    cid = emision.json()["credential_id"]
+    await _minar_api(client)
+
+    descarga = await client.get(f"/credentials/{cid}/diploma")
+    assert descarga.status_code == 200, descarga.text
+    assert descarga.json()["payload"]["expiry_date"] == fecha
+    archivo = tmp_path / "diploma.json"
+    archivo.write_bytes(descarga.content)
+    args = [str(archivo), "--emisor", emisor.address]
+    assert main(args) == 3
+    salida = json.loads(capsys.readouterr().out)
+    assert salida["firma"] == "VERIFICADA" and salida["estado"] == "DESCONOCIDO"
+
+    ruta_verificacion = f"/credentials/verify/{cid}"
+    verificacion = await client.get(ruta_verificacion)
+    assert verificacion.status_code == 200, verificacion.text
+    assert verificacion.json()["status"] == estado
+    assert verificacion.json()["valid"] is (estado == "CONFIRMED")
+    pagina = await client.get(f"/verify/{cid}")
+    assert pagina.status_code == 200, pagina.text
+    assert f'<h1 class="v">{veredicto}</h1>' in pagina.text
+
+    bucle = asyncio.get_running_loop()
+
+    def consultar(ruta):
+        assert ruta == ruta_verificacion
+        peticion = asyncio.run_coroutine_threadsafe(client.get(ruta), bucle)
+        return peticion.result(timeout=10).json()
+
+    monkeypatch.setattr("scripts.verificar_diploma.fetch_http", lambda url: consultar)
+    codigo = await asyncio.to_thread(main, args + ["--nodo", "http://nodo.test"])
+    assert codigo == (0 if estado == "CONFIRMED" else 1)
+    salida = json.loads(capsys.readouterr().out)
+    assert salida["firma"] == "VERIFICADA" and salida["estado"] == estado

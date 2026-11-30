@@ -81,7 +81,8 @@ class AcademicCredential:
             from datetime import datetime
             try:
                 expiry = datetime.fromisoformat(self.expiry_date)
-                if expiry < datetime.now():
+                # Las fechas sin zona conservan la hora local del nodo.
+                if expiry < datetime.now(tz=expiry.tzinfo):
                     return False
             except ValueError:
                 pass
