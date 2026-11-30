@@ -389,3 +389,11 @@ anteriores se reproducen con las reglas originales, sin cambiar firmas, hashes n
 La admisión al mempool exige el dominio de inmediato: las transferencias antiguas pendientes
 se deben revisar y volver a firmar. El handshake rechaza pares con otra configuración o con el
 protocolo anterior. Revalidar una copia de la cadena antes de activar las reglas en producción.
+
+En el ensayo de la LAN del 30 de noviembre de 2026, dos observadores PBFT nuevos
+sincronizaron desde el génesis en sentidos opuestos entre los dos equipos y verificaron
+los certificados de los bloques 1 a 3. Otro observador recuperó el bloque 1 de la red
+PoW. Las cinco API rechazaron con HTTP 400 una transferencia firmada para otro dominio.
+Con el dominio correcto, la transferencia de control llegó a la comprobación de saldo
+y fue rechazada por fondos insuficientes. Las pruebas conservaron las puntas y dejaron
+vacíos los mempools.
