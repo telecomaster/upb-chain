@@ -202,6 +202,7 @@ class NodeState:
     p2p: P2PNode
     events: EventBus                   # P2-7: bus de eventos para GET /events
     counters: EventCounters = field(default_factory=EventCounters)   # P2-10
+    analytics_lock: threading.Lock = field(default_factory=threading.Lock)
     _bloques_vistos: deque = field(default_factory=lambda: deque(maxlen=64))   # hashes ya vistos por el detector
     _bloques_vistos: deque = field(default_factory=lambda: deque(maxlen=64))   # hashes ya vistos por el detector
     # P1-1: en modo pbft, la lista de réplicas; ``pbft`` solo si este nodo es réplica
@@ -2222,13 +2223,42 @@ async def vm_logs(address: str, node: NodeState = Depends(get_node)):
 
 # ── Endpoints: IA ─────────────────────────────────────────────────────────────
 
-@router.get("/ai/analytics")
-async def get_analytics(node: NodeState = Depends(get_node)):
-    chain_data = [b.to_dict() for b in node.blockchain.chain]
-    report = node.chain_analytics.analyze(
-        chain_data, issuers=_credentials(node).issuers(),
-        local_verifications=node.counters.get("verificaciones_locales"))
-    return report.to_dict()
+def _renderizar_analitica(node: NodeState) -> JSONResponse:
+    try:
+        # Las escrituras de bloques y contratos comparten este lock. Los bloques
+        # confirmados y el estado publicado se pueden leer fuera del lock.
+        with node.blockchain._lock:
+            blocks = list(node.blockchain.chain)
+            credentials = _credentials(node)
+        report = node.chain_analytics.analyze(
+            [block.to_dict() for block in blocks], issuers=credentials.issuers(),
+            local_verifications=node.counters.get("verificaciones_locales"))
+        return JSONResponse(report.to_dict())
+    finally:
+        # El cupo se devuelve al terminar el trabajo, aunque el cliente ya se haya ido.
+        node.analytics_lock.release()
+
+
+def _registrar_error_analitica(trabajo: asyncio.Future) -> None:
+    if not trabajo.cancelled() and (error := trabajo.exception()) is not None:
+        logger.error("Falló la analítica tras cancelarse la solicitud", exc_info=error)
+
+
+@router.get("/ai/analytics", responses={503: {"description": "Ya hay un análisis en curso"}})
+async def get_analytics(node: NodeState = Depends(get_node)) -> JSONResponse:
+    if not node.analytics_lock.acquire(blocking=False):
+        raise HTTPException(503, "Ya hay un análisis en curso", headers={"Retry-After": "1"})
+    try:
+        trabajo = asyncio.get_running_loop().run_in_executor(None, _renderizar_analitica, node)
+    except Exception:
+        node.analytics_lock.release()
+        raise
+    try:
+        # Si se cancela la solicitud, el executor todavía debe ejecutar y liberar el cupo.
+        return await asyncio.shield(trabajo)
+    except asyncio.CancelledError:
+        trabajo.add_done_callback(_registrar_error_analitica)
+        raise
 
 
 @router.post("/ai/train", dependencies=[Depends(require_admin)])

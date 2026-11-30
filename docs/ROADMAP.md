@@ -125,6 +125,10 @@ Flujos de trabajo y orden de dependencias:
   ataques etiquetados; reportar precisión/recall/F1/AUC vs heurística; persistir el modelo (joblib);
   corregir la regla `hour > 23` (nunca se cumple); quitar el efecto colateral de `GET /blocks/{i}`;
   anomalías → alertas del monitor.
+  - [x] **Concurrencia de analítica.** `GET /ai/analytics` admite un informe activo por nodo y
+    responde 503 con `Retry-After: 1` mientras está ocupado. El informe se arma fuera del ciclo de
+    la API con una vista coherente de bloques y emisores. La regresión comprueba que `/health`
+    sigue disponible y que cancelar el cliente no libera el cupo antes de terminar.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer
   `hardening.py` y `eclipse.py` en `/security/*` o eliminarlos.
 - [x] **P1-8 Almacenamiento a prueba de cortes.** Escritura atómica de `chain.json` (temporal +
