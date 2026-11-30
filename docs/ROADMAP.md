@@ -28,7 +28,9 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 - [x] **Parámetros de activación de transferencias en el laboratorio.** La red académica conserva el dominio firmado `upb:pbft` desde la altura 3 y la red docente independiente usa `upb-lab-docencia:pow` desde la altura 2. Conservar estos valores al reiniciar o añadir réplicas. Véase el procedimiento para otras redes en `docs/contratos.md`.
 - [x] **Dashboard.** La tabla de bloques, el QR de credenciales y los resultados de simulaciones construyen elementos del DOM y muestran texto. Las pruebas recorren las tres vistas.
 - [ ] **Anclaje OpenTimestamps.** Restringir calendarios y redirecciones a destinos HTTPS autorizados y verificar la prueba antes de presentar un anclaje como confirmado en Bitcoin.
-- [ ] **Carga y actualización.** Acotar el trabajo concurrente de simulación y analítica, medir la latencia de confirmación bajo carga sostenida en LAN, fijar dependencias reproducibles y ensayar actualización, restauración y reversión sobre una copia de la cadena.
+- [ ] **Carga y actualización.** Acotar el trabajo concurrente de simulación y analítica, medir la latencia de confirmación bajo carga sostenida en LAN y fijar dependencias reproducibles.
+
+- [x] **Ensayo de recuperación (P2-4).** Ejecutar `python scripts/ensayar_recuperacion.py` con el entorno virtual del proyecto. Migra una copia SQLite sintética con el esquema anterior de anclajes, recupera una foto de altura 2, avanza de 3 a 4 y restaura ambos puntos. Comprueba saldos, nonces, hashes de punta y certificados PBFT. La reversión recupera la base previa y el código actual verifica su historial completo.
 
 **Decisión operativa pendiente.** La universidad debe definir si acepta una pausa de confirmaciones durante la caída de una Pi. Con dos réplicas por equipo, esa caída deja dos votos y el quórum exige tres. Si se exige continuidad ante la pérdida de cualquier equipo, distribuir las cuatro réplicas en cuatro equipos independientes y verificar el servicio durante una caída controlada.
 
