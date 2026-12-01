@@ -181,6 +181,10 @@ Flujos de trabajo y orden de dependencias:
     Tras una reorganización, el siguiente informe refleja la rama canónica.
   - [x] **Vista de bloques para analítica.** El informe toma la marca temporal y las transacciones
     de cada bloque y conserva el registro de emisores de la misma rama.
+  - [x] **Concurrencia de sincronización federada.** `POST /ai/federated/sync` difunde
+    fuera del ciclo de la API. Una segunda petición recibe 503 con `Retry-After: 1`
+    mientras el envío está activo, incluso si el cliente cancela. El nodo difunde
+    el resumen de un ajuste nuevo después de los envíos anteriores.
   - [x] **Intervalos del detector de bloques.** La puntuación y las contribuciones del
     informe comparten un solo cálculo de media y desviación de la ventana.
   - [x] **Coherencia de la consulta federada.** `GET /ai/federated` calcula la referencia

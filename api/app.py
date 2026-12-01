@@ -215,6 +215,13 @@ class NodeState:
     anchors: Optional[AnchorService] = None   # idea 3: anclaje público (None = apagado)
     federated: Optional[_fed.FederadoIA] = None   # idea 6: IA federada (None = apagada)
     anomaly_training_task: Optional[asyncio.Task[dict]] = None
+    federated_sync_task: Optional[asyncio.Task[dict]] = None
+    _federated_local_lock: threading.Lock = field(default_factory=threading.Lock)
+    _federated_send_lock: threading.Lock = field(default_factory=threading.Lock)
+    _reenvios: threading.Condition = field(default_factory=threading.Condition)
+    _conexiones_en_envio: int = 0
+    _hilos_periodicos: list[threading.Thread] = field(default_factory=list)
+    _cerrando_reenvios: bool = False
     _arbol_merkle: Optional[tuple[Block, str, MerkleTree]] = field(default=None, init=False,
                                                                    repr=False, compare=False)
 
@@ -241,24 +248,62 @@ class NodeState:
     # ── IA federada (idea 6): resúmenes y banderas entre nodos; no es consenso ──
     def federated_sync(self) -> dict:
         """Publica el resumen local a los pares activos. 409 si aún no hay modelo entrenado."""
-        resumen = self.tx_anomaly_detector.federated_summary()
-        if resumen is None:
-            raise HTTPException(409, "Entrena el detector (POST /ai/train) antes de sincronizar")
-        self.federated.set_local(resumen)
-        enviados = self.p2p.broadcast_ai(MSG_AI_SUMMARY, {"node_id": self.settings.node_id, **resumen})
+        with self._federated_send_lock:
+            # El ajuste puede publicar otro modelo mientras se envía este resumen.
+            with self._federated_local_lock:
+                resumen = self.tx_anomaly_detector.federated_summary()
+                if resumen is None:
+                    raise HTTPException(409, "Entrena el detector (POST /ai/train) antes de sincronizar")
+                self.federated.set_local(resumen)
+            enviados = self._enviar_resumen_federado(resumen)
         return {"enviados": enviados, "resumen": resumen}
 
     def federated_send_summary(self, host: Optional[str] = None, port: int = 0) -> int:
         """Reenvía nuestro último resumen (sin reentrenar): a un par recién conectado o a todos.
         Lo llaman el handshake de un par nuevo y la repetición periódica por bloques."""
-        fed = self.federated
-        resumen = fed.local() if fed is not None else None
-        if resumen is None:
-            return 0
+        with self._federated_send_lock:
+            # Leer después de obtener el turno evita reenviar una captura anterior.
+            fed = self.federated
+            resumen = fed.local() if fed is not None else None
+            if resumen is None:
+                return 0
+            return self._enviar_resumen_federado(resumen, host, port)
+
+    def _enviar_resumen_federado(self, resumen: dict, host: Optional[str] = None, port: int = 0) -> int:
         data = {"node_id": self.settings.node_id, **resumen}
         if host is not None:
             return int(self.p2p.send_ai(host, port, MSG_AI_SUMMARY, data))
         return self.p2p.broadcast_ai(MSG_AI_SUMMARY, data)
+
+    def _reenviar_al_conectar(self, host: str, port: int) -> int:
+        with self._reenvios:
+            if self._cerrando_reenvios:
+                return 0
+            self._conexiones_en_envio += 1
+        try:
+            return self.federated_send_summary(host, port)
+        finally:
+            with self._reenvios:
+                self._conexiones_en_envio -= 1
+                self._reenvios.notify_all()
+
+    def _programar_reenvio_periodico(self) -> None:
+        with self._reenvios:
+            if self._cerrando_reenvios:
+                return
+            self._hilos_periodicos = [h for h in self._hilos_periodicos if h.is_alive()]
+            if len(self._hilos_periodicos) < 2:
+                hilo = threading.Thread(target=self.federated_send_summary, daemon=True)
+                hilo.start()
+                self._hilos_periodicos.append(hilo)
+
+    def _cerrar_reenvios(self) -> None:
+        with self._reenvios:
+            self._cerrando_reenvios = True
+            self._reenvios.wait_for(lambda: self._conexiones_en_envio == 0)
+            pendientes = self._hilos_periodicos.copy()
+        for hilo in pendientes:
+            hilo.join()
 
     def federated_screen(self, tx: dict, report) -> None:
         """Marca la TX (IF local o puntaje federado) y difunde un AI_FLAG; alerta si k nodos coinciden."""
@@ -331,7 +376,7 @@ class NodeState:
         cada = self.settings.federated_resync_blocks
         if (self.federated is not None and cada > 0 and header.get("index", 0) > 0
                 and header["index"] % cada == 0):
-            threading.Thread(target=self.federated_send_summary, daemon=True).start()
+            self._programar_reenvio_periodico()
         if self.anchors is not None and block.get("hash"):
             self.anchors.on_block(header.get("index", 0), block["hash"],
                                   header.get("timestamp"))
@@ -420,7 +465,7 @@ def build_node(settings: Settings, authority_address: Optional[str] = None) -> N
         # TXs de pares ya admitidas al mempool: feed en vivo y monitor (solo alertas).
         on_new_tx=lambda t: (node.announce_tx(t), node.federated_peer_tx(t)),
         on_ai_message=lambda tipo, origen, data: node.on_ai_message(tipo, origen, data),
-        on_peer_connected=lambda h, p: node.federated_send_summary(h, p),
+        on_peer_connected=lambda h, p: node._reenviar_al_conectar(h, p),
         on_invalid_block=security_monitor.on_invalid_block,
         on_unknown_peer=security_monitor.on_unknown_peer,
         known_peers=settings.peers,
@@ -2344,11 +2389,33 @@ async def federated_state(node: NodeState = Depends(get_node)):
     return {"enabled": True, **node.federated.estado()}
 
 
-@router.post("/ai/federated/sync", dependencies=[Depends(require_admin)])
+@router.post("/ai/federated/sync", dependencies=[Depends(require_admin)],
+             responses={503: {"description": "Ya hay una sincronización federada en curso"}})
 async def federated_sync(node: NodeState = Depends(get_node)):
     if node.federated is None:
         raise HTTPException(409, "IA federada apagada (FEDERATED_AI=on)")
-    return node.federated_sync()
+    if node.federated_sync_task is not None:
+        raise HTTPException(503, "Ya hay una sincronización federada en curso",
+                            headers={"Retry-After": "1"})
+    trabajo = asyncio.create_task(_sincronizar_federado(node))
+    node.federated_sync_task = trabajo
+    try:
+        return await asyncio.shield(trabajo)
+    except asyncio.CancelledError:
+        trabajo.add_done_callback(_registrar_error_sync_federado)
+        raise
+
+
+async def _sincronizar_federado(node: NodeState) -> dict:
+    try:
+        return await asyncio.to_thread(node.federated_sync)
+    finally:
+        node.federated_sync_task = None
+
+
+def _registrar_error_sync_federado(trabajo: asyncio.Task[dict]) -> None:
+    if not trabajo.cancelled() and (error := trabajo.exception()) is not None:
+        logger.error("Falló la sincronización federada tras cancelarse la solicitud", exc_info=error)
 
 
 @router.get("/ai/anomaly/stats")
@@ -2375,10 +2442,12 @@ async def _entrenar_detector(node: NodeState) -> dict:
             # La inferencia conserva el modelo anterior hasta guardar el nuevo.
             # Las admisiones durante el ajuste ya quedaron registradas en este contexto.
             candidato.context = anterior.context
-            node.tx_anomaly_detector = candidato
+            with node._federated_local_lock:
+                node.tx_anomaly_detector = candidato
+                if node.federated is not None:
+                    node.federated.set_local(candidato.federated_summary())
             result["model_path"] = str(node.anomaly_model_path)
             if node.federated is not None:
-                node.federated.set_local(candidato.federated_summary())
                 result["federado"] = await asyncio.to_thread(node.federated_send_summary)
         return result
     finally:
@@ -2554,6 +2623,8 @@ def create_app(settings: Optional[Settings] = None,
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        with node._reenvios:
+            node._cerrando_reenvios = False
         node.p2p.start()
         # Los pares de PEERS se conectan (y reconectan con backoff) en segundo plano.
         for peer in settings.peers:
@@ -2581,8 +2652,10 @@ def create_app(settings: Optional[Settings] = None,
         logger.info(f"UPB-Chain nodo {settings.node_id} iniciado ({settings.consensus})")
         yield
         node.mining_stop.set()
-        if (trabajo := node.anomaly_training_task) is not None:
-            await asyncio.gather(asyncio.shield(trabajo), return_exceptions=True)
+        await asyncio.to_thread(node._cerrar_reenvios)
+        trabajos_ia = (node.anomaly_training_task, node.federated_sync_task)
+        await asyncio.gather(*(asyncio.shield(t) for t in trabajos_ia if t is not None),
+                             return_exceptions=True)
         if node.pbft is not None:
             node.pbft.stop()
             node.pbft_transport.stop()
