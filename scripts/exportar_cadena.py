@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -102,6 +103,19 @@ def _es_archivo_migrado(salida: Path, data_dir: Path) -> bool:
     return False
 
 
+def _reservar_salida(archivo) -> None:
+    """Excluye otras exportaciones al mismo archivo hasta cerrar el descriptor."""
+    if os.name == "nt":
+        import msvcrt
+        # Bloquear el byte siguiente a la firma permite leer los 16 primeros
+        # desde otro descriptor. Windows admite bloquear más allá del final.
+        archivo.seek(16)
+        msvcrt.locking(archivo.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(archivo.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Exporta bloques a JSON o crea un respaldo SQLite restaurable (P2-4).")
     parser.add_argument("data_dir", nargs="?", help="directorio de datos del nodo")
@@ -138,8 +152,22 @@ def main(argv=None) -> None:
         else:
             print(texto)
         return
-    with open(salida, "w", encoding="utf-8") as f:
-        f.write(texto)
+    try:
+        # Abrir sin truncar permite proteger también respaldos con nombres arbitrarios.
+        with open(salida, "a", encoding="utf-8") as f:
+            if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                _reservar_salida(f)
+                archivo = os.fstat(f.fileno())
+                if archivo.st_size:
+                    with open(salida, "rb", buffering=0) as lectura:
+                        if not os.path.samestat(archivo, os.fstat(lectura.fileno())):
+                            parser.error("el destino de exportación cambió durante la apertura")
+                        if lectura.read(16) == b"SQLite format 3\x00":
+                            parser.error("el destino de exportación contiene una base SQLite")
+                f.truncate(0)
+            f.write(texto)
+    except OSError as e:
+        parser.exit(1, f"No se pudo escribir la exportación: {e}\n")
     # Una consola con alfabeto limitado puede representar parte de la ruta con escapes.
     codificacion = sys.stdout.encoding or "utf-8"
     ruta_visible = str(salida).encode(codificacion, errors="backslashreplace").decode(codificacion)
