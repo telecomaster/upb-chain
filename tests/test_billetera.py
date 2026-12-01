@@ -208,6 +208,7 @@ async def test_billetera_servida_y_estaticos(client):
     assert r.status_code == 200
     assert "Billetera" in r.text and "/static/billetera.js" in r.text
     assert '<p id="estado" role="status">' in r.text
+    assert 'id="credenciales-estado" class="nota" role="status"' in r.text
     assert "<script>" not in r.text          # sin JS en línea
     for ruta in ("/static/billetera.js", "/static/wallet-core.js",
                  "/static/vendor/noble-secp256k1.bundle.js"):

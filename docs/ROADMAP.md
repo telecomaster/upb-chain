@@ -99,6 +99,9 @@ Flujos de trabajo y orden de dependencias:
     horaria. Los diplomas con fecha sin zona se siguen evaluando en hora local del nodo.
   - [x] La billetera muestra los diplomas vencidos como `EXPIRED` y conserva su descarga firmada.
     Si se confirma una revocación, muestra `REVOKED` aunque el diploma ya haya vencido.
+  - [x] Si falla la consulta de credenciales, la billetera avisa que muestra la última vigencia
+    consultada y conserva las descargas firmadas. Al actualizar con éxito, renueva la vigencia
+    y retira el aviso.
 - [x] **P0-7 Configuración de despliegue.** `setup_rpi.sh` usa `--workers 2` (dos cadenas en dos
   procesos, ambos en el puerto 8001); `.env` no se carga; `DATA_DIR`, `MINING_DIFFICULTY`,
   `LOG_LEVEL` se ignoran. Un worker por nodo, `load_dotenv`, cablear las variables, agregar

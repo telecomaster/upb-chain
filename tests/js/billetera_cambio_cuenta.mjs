@@ -17,7 +17,7 @@ const descargar = id => [
 const credenciales = (...ids) => ({
   credentials: ids.map(id => ({
     credential_id: id, degree: 'Título sintético', issue_date: '2026-06-10',
-    status: 'CONFIRMED', openbadge_available: true,
+    status: 'ACTIVE', openbadge_available: true,
   })),
 });
 const respuesta = valor => ({ ok: true, json: async () => valor });
@@ -160,6 +160,73 @@ test('una actualización anterior no reemplaza enlaces más recientes de la mism
   anterior.responder(ids[0]);
   await primera;
   assert.deepEqual(enlaces(), descargar(reciente));
+});
+
+test('un 503 señala que la vigencia quedó desactualizada hasta la próxima consulta exitosa', async () => {
+  const { campo, pulsar, detener, enlaces } = await preparar('vigencia');
+  const aviso = campo('credenciales-estado');
+  assert.match(campo('credenciales').children[0].textContent, /\(ACTIVE\)/u);
+  assert.equal(aviso.textContent, '');
+
+  const fallo = detener(ruta(0));
+  const consulta = pulsar('btn-refrescar');
+  await fallo.iniciada;
+  fallo.responder({ ok: false, status: 503 });
+  await consulta;
+  assert.match(aviso.textContent, /no se pudo actualizar.*vigencia/iu);
+  assert.match(aviso.textContent, /última consulta exitosa/iu);
+  assert.match(campo('credenciales').children[0].textContent, /\(ACTIVE\)/u);
+  assert.deepEqual(enlaces(), descargar(ids[0]));
+
+  const recuperada = detener(ruta(0));
+  const reintento = pulsar('btn-refrescar');
+  await recuperada.iniciada;
+  const revocada = credenciales(ids[0]);
+  revocada.credentials[0].status = 'REVOKED';
+  recuperada.responder(respuesta(revocada));
+  await reintento;
+  assert.equal(aviso.textContent, '');
+  assert.match(campo('credenciales').children[0].textContent, /\(REVOKED\)/u);
+  assert.deepEqual(enlaces(), descargar(ids[0]));
+});
+
+test('el cambio de cuenta quita el aviso y un error tardío de la anterior no lo restaura', async () => {
+  const { campo, importar, pulsar, detener, detenerCredenciales, enlaces } = await preparar('vigencia-cuenta');
+  const aviso = campo('credenciales-estado');
+  const fallo = detener(ruta(0));
+  const consulta = pulsar('btn-refrescar');
+  await fallo.iniciada;
+  fallo.responder({ ok: false, status: 503 });
+  await consulta;
+  assert.notEqual(aviso.textContent, '');
+
+  const anterior = detener(ruta(0));
+  const reintento = pulsar('btn-refrescar');
+  await anterior.iniciada;
+  const nueva = detenerCredenciales(1);
+  await importar(1);
+  await nueva.iniciada;
+  assert.equal(aviso.textContent, '');
+  assert.deepEqual(enlaces(), []);
+
+  anterior.responder({ ok: false, status: 503 });
+  await reintento;
+  assert.equal(aviso.textContent, '');
+  nueva.responder(ids[1]);
+  await completarRespuestas();
+  assert.deepEqual(enlaces(), descargar(ids[1]));
+});
+
+test('un 503 anterior no reaparece tras una actualización exitosa de la misma cuenta', async () => {
+  const { campo, pulsar, detener, enlaces } = await preparar('vigencia-obsoleta');
+  const anterior = detener(ruta(0));
+  const consulta = pulsar('btn-refrescar');
+  await anterior.iniciada;
+  await pulsar('btn-refrescar');
+  anterior.responder({ ok: false, status: 503 });
+  await consulta;
+  assert.equal(campo('credenciales-estado').textContent, '');
+  assert.deepEqual(enlaces(), descargar(ids[0]));
 });
 
 test('un error tardío al leer otra cuenta no altera el estado de la billetera abierta', async () => {

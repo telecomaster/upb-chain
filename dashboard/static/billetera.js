@@ -79,6 +79,7 @@ function limpiarDatosCuenta() {
   $('nonce').textContent = '-';
   $('insignias').textContent = '';
   $('credenciales').textContent = '';
+  $('credenciales-estado').textContent = '';
 }
 
 function mostrarCuenta() {
@@ -141,7 +142,13 @@ async function refrescar() {
       fila.append(enlace);
       return fila;
     }));
-  } catch { /* opcional */ }
+    $('credenciales-estado').textContent = '';
+  } catch {
+    if (lectura !== ultimaLecturaCuenta) return;
+    $('credenciales-estado').textContent =
+      'No se pudo actualizar la vigencia de las credenciales. Los estados mostrados corresponden ' +
+      'a la última consulta exitosa. Usa Actualizar para volver a consultar.';
+  }
 }
 // Catálogo (P2-12): "Canjear" rellena el formulario con el ítem; la firma sigue siendo local.
 async function cargarCatalogo() {
