@@ -316,7 +316,7 @@ class Blockchain:
     @staticmethod
     def _read_json(path: Path) -> list:
         """Lee y decodifica el JSON de la cadena. Lanza OSError o ValueError."""
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             return json.load(f)
 
     def _install_chain(self, data: list, path: Path) -> dict:
