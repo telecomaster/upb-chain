@@ -4,7 +4,8 @@ Exporta la cadena de ``chain.db`` a un JSON legible (P2-4).
 Desde P2-4 el nodo guarda la cadena en SQLite (``<DATA_DIR>/chain.db``). Este
 script deja la cadena como la lista de bloques de antes (``Block.to_dict()``),
 útil para inspeccionarla en clase, compararla entre nodos o abrirla en un editor.
-Abre la base en modo solo lectura: se puede usar con el nodo encendido.
+Abre la base en modo solo lectura: se puede usar con el nodo encendido. La
+salida tampoco puede sobrescribir los originales archivados al migrar desde JSON.
 
 Uso (desde la raíz del repo):
     venv\\Scripts\\python.exe scripts\\exportar_cadena.py [DATA_DIR] [-o salida.json]
@@ -17,6 +18,7 @@ que el nodo la importe (con validación completa) al arrancar.
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -51,6 +53,17 @@ def _es_archivo_sqlite(salida: Path, base: Path) -> bool:
     return False
 
 
+def _es_archivo_migrado(salida: Path, data_dir: Path) -> bool:
+    """Reconoce los originales conservados por la migración, incluso por un enlace."""
+    if not salida.exists():
+        return False
+    for archivo in data_dir.glob("chain.json*"):
+        if re.fullmatch(r"chain\.json(?:\.bak)?\.migrated(?:\.[1-9][0-9]*)?", archivo.name):
+            if archivo.exists() and salida.samefile(archivo):
+                return True
+    return False
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Exporta chain.db a JSON (P2-4).")
     parser.add_argument("data_dir", nargs="?", help="directorio de datos del nodo")
@@ -64,6 +77,8 @@ def main(argv=None) -> None:
     salida = Path(args.salida) if args.salida else data_dir / "chain_export.json"
     if args.salida != "-" and _es_archivo_sqlite(salida, data_dir / "chain.db"):
         parser.error("el destino de exportación coincide con un archivo de SQLite")
+    if args.salida != "-" and _es_archivo_migrado(salida, data_dir):
+        parser.error("el destino de exportación coincide con un original de la migración")
     try:
         bloques = exportar(data_dir)
     except StorageError as e:

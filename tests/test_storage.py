@@ -410,6 +410,43 @@ def test_exportacion_rechaza_archivos_sqlite(tmp_path, nombre, alias):
         reabierta.close()
 
 
+@pytest.mark.parametrize("nombre, alias", [
+    ("chain.json.migrated", False), ("chain.json.bak.migrated", False),
+    ("chain.json.migrated.1", False), ("chain.json.bak.migrated.1", True),
+])
+def test_exportacion_conserva_archivos_migrados(tmp_path, nombre, alias):
+    origen = _nuevo(tmp_path / "origen")
+    try:
+        datos = json.dumps([b.to_dict() for b in origen.chain]).encode("utf-8")
+    finally:
+        origen.close()
+    d = tmp_path / "importado"
+    d.mkdir()
+    for base in ("chain.json", "chain.json.bak"):
+        (d / base).write_bytes(datos)
+        (d / (base + ".migrated")).write_bytes(b"archivo previo")
+    cadena = _nuevo(d)
+    try:
+        assert mine_and_add(cadena, [_tx(Wallet.generate())])[0]
+        esperado = [b.to_dict() for b in cadena.chain]
+    finally:
+        cadena.close()
+    protegido = d / nombre
+    original = protegido.read_bytes()
+    destino = protegido
+    if alias:
+        destino = tmp_path / "informe.json"
+        destino.hardlink_to(protegido)
+    cli = [sys.executable, str(RAIZ / "scripts" / "exportar_cadena.py"), str(d), "-o"]
+    r = subprocess.run([*cli, str(destino)], capture_output=True, timeout=60)
+    assert r.returncode != 0 and b"migraci" in r.stderr
+    assert protegido.read_bytes() == original
+    copia = d / "chain.json.migrated.informe"
+    copia.write_bytes(b"informe anterior")
+    r = subprocess.run([*cli, str(copia)], capture_output=True, timeout=60)
+    assert r.returncode == 0 and json.loads(copia.read_bytes()) == esperado
+
+
 @pytest.mark.parametrize("salida_explicita", [False, True])
 def test_exportacion_a_ruta_unicode_con_salida_cp1252(tmp_path, monkeypatch, salida_explicita):
     directorio = tmp_path / "clase 学"
