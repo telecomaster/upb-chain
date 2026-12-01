@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>UPB-Chain — Dashboard Blockchain Académico</title>
-  <link rel="icon" type="image/svg+xml" href="/static/upb-icon.svg"/>
+  <link rel="icon" type="image/avif" href="/static/upb-simbolo.avif"/>
   <!-- Sin CDN: el nodo funciona en una LAN sin internet (ver static/vendor/README.md) -->
   <link rel="stylesheet" href="/static/vendor/tailwind.css"/>
   <script src="/static/vendor/chart.umd.js"></script>
@@ -66,8 +66,8 @@
     }
 
     .upb-logo-area img {
-      height: 64px;
-      width: auto;
+      width: clamp(74px, 13vw, 126px);
+      height: auto;
     }
 
     .upb-project-badge {
@@ -337,8 +337,7 @@
   <!-- Navegación principal -->
   <nav class="upb-nav">
     <div class="upb-logo-area">
-      <!-- Logo SVG institucional -->
-      <img src="/static/upb-logo.svg" alt="Universidad Privada Boliviana" onerror="this.style.display='none'"/>
+      <img src="/static/upb-marca-blanca.avif" alt="Universidad Privada Boliviana" onerror="this.style.display='none'"/>
       <div class="upb-project-badge">
         <span class="chain-name">UPB-CHAIN</span>
         <span class="chain-sub">Blockchain &nbsp;·&nbsp; IA &nbsp;·&nbsp; Ciberseguridad</span>
@@ -748,7 +747,7 @@
 
   <div class="card" style="padding:20px; margin-bottom:24px;">
     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px;">
-      <div class="section-title" style="margin-bottom:0; border:none; padding:0;">Análisis de Inteligencia Artificial</div>
+      <div class="section-title" style="margin-bottom:0; border:none; padding:0;">Métricas de red y detección de anomalías</div>
       <div style="display:flex; gap:8px;">
         <button onclick="trainModel()" class="btn-outline">⚙ Entrenar Modelo</button>
         <button onclick="loadAnalytics()" class="btn-primary">↻ Analizar Cadena</button>
@@ -756,7 +755,7 @@
       </div>
     </div>
 
-    <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px;">
+    <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:16px;">
       <div style="background:var(--upb-dark); border-radius:8px; padding:14px; border:1px solid var(--upb-border);">
         <div style="font-size:10px; color:var(--upb-muted); text-transform:uppercase; letter-spacing:2px;">TPS</div>
         <div id="ai-tps" style="font-size:24px; font-weight:700; color:#60a5fa; margin-top:6px;">—</div>
@@ -769,14 +768,10 @@
         <div style="font-size:10px; color:var(--upb-muted); text-transform:uppercase; letter-spacing:2px;">Credenciales</div>
         <div id="ai-creds" style="font-size:24px; font-weight:700; color:#4ade80; margin-top:6px;">—</div>
       </div>
-      <div style="background:var(--upb-dark); border-radius:8px; padding:14px; border:1px solid var(--upb-border);">
-        <div style="font-size:10px; color:var(--upb-muted); text-transform:uppercase; letter-spacing:2px;">Salud de Red</div>
-        <div id="ai-health" style="font-size:24px; font-weight:700; color:var(--upb-gold); margin-top:6px;">—</div>
-      </div>
     </div>
 
     <div id="ai-model-status" style="font-size:11px; color:var(--upb-gold); margin-bottom:8px;">Detector de TX: —</div>
-    <div id="ai-recommendations" style="background:var(--upb-dark); border-radius:6px; padding:12px; font-size:11px; color:var(--upb-muted); line-height:2;"></div>
+    <p id="ai-training-result" role="status"></p>
   </div>
 
   <!-- ── Consola de Seguridad: Simulación de Ataques ───── -->
@@ -802,7 +797,7 @@
   <div style="max-width:1400px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px;">
 
     <div style="display:flex; align-items:center; gap:14px;">
-      <img src="/static/upb-icon.svg" alt="UPB" style="height:40px;" onerror="this.style.display='none'"/>
+      <img src="/static/upb-marca-blanca.avif" alt="UPB" style="width:88px;" onerror="this.style.display='none'"/>
       <div>
         <div style="font-size:13px; font-weight:600; color:var(--upb-gold); letter-spacing:2px;">UNIVERSIDAD PRIVADA BOLIVIANA</div>
         <div style="font-size:10px; color:var(--upb-muted); letter-spacing:1px;">Carrera de Ingeniería en Inteligencia Artificial &nbsp;·&nbsp; Ciberseguridad</div>
@@ -954,16 +949,12 @@ async function loadAnalytics() {
   document.getElementById('ai-tps').textContent        = (data.throughput_tps ?? 0).toFixed(4);
   document.getElementById('ai-block-time').textContent  = (data.avg_block_time_s ?? 0).toFixed(1) + 's';
   document.getElementById('ai-creds').textContent       = data.credential_stats?.active ?? 0;
-  document.getElementById('ai-health').textContent      = ((data.network_health_score ?? 1)*100).toFixed(0) + '%';
 
   const st = await fetchJSON('/ai/anomaly/stats');
   if (st.ok && st.data) {
     document.getElementById('ai-model-status').textContent =
       `Detector de TX: ${st.data.label} · mínimo para entrenar: ${st.data.min_samples} TX`;
   }
-
-  const recs = (data.recommendations || []).map(r => `• ${r}`).join('\n');
-  document.getElementById('ai-recommendations').textContent = recs || '• Sin recomendaciones pendientes';
 
   const dist = data.tx_type_distribution || {};
   const labels = Object.keys(dist);
@@ -1315,7 +1306,7 @@ function awardCsv() {
 
 async function trainModel() {
   const { ok, data, status, error } = await fetchJSON('/ai/train', { method:'POST' });
-  const el = document.getElementById('ai-recommendations');
+  const el = document.getElementById('ai-training-result');
   if (ok && data.trained) {
     el.textContent = `✓ Modelo entrenado con ${data.samples} muestras · ${data.features?.join(', ')}`;
   } else {

@@ -22,6 +22,7 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 
 ## Seguimiento de la revisión de seguridad (2026-11-30)
 
+- [x] **Superficies web.** Verificador público de solo lectura, espacio emisor con firma local y laboratorio en una red docente independiente. Pruebas de límites entre perfiles, búsqueda por ID y firma de emisión y revocación. Véase [despliegue](despliegue_rpi.md#superficies-web).
 - [x] Reemplazo de billetera y presentación de transacciones. Las dos regresiones pasan. Las cuatro réplicas sirvieron los archivos de `06dea84` y coincidieron en el bloque certificado de altura 2.
 - [x] **Billetera y códigos de evento.** «Olvidar» limpia la llave visible, cierra la sesión e informa si el borrado de la copia guardada no se pudo verificar. Ambos generadores de QR ponen el secreto en el fragmento. Las regresiones cubren el borrado fallido, operaciones pendientes, el enlace del API y el reclamo desde enlaces nuevos y anteriores.
 - [x] **Transferencias: código y regresiones.** Se verifica el formato del destino y la billetera muestra destino, importe, comisión y red antes de firmar. El dominio firmado y la altura de activación se comprueban al validar y sincronizar. El historial anterior conserva sus firmas y hashes.

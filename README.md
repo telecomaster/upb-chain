@@ -77,7 +77,8 @@ copy .env.example .env      # Linux: cp .env.example .env
 venv\Scripts\python.exe -m uvicorn api.app:app --host 127.0.0.1 --port 8000
 ```
 
-Dashboard en `http://127.0.0.1:8000/`, Swagger en `/docs`, estado en `/health`; el P2P escucha en
+Verificador en `http://127.0.0.1:8000/`, espacio emisor en `/emisor`, laboratorio en
+`/laboratorio`, Swagger en `/docs` y estado en `/health`. El P2P escucha en
 8001. No hay recarga automática (agregar `--reload` solo al desarrollar). Los endpoints de
 administración (minar, pares, emisores, entrenar IA) aceptan solo peticiones desde la propia
 máquina, o la cabecera `X-API-Key` si se define `ADMIN_API_KEY`.
@@ -224,7 +225,9 @@ El listado completo y los esquemas están en Swagger (`/docs`). Los principales:
 
 | Método | Endpoint | Descripción |
 |--------|----------|-------------|
-| GET | `/`, `/billetera`, `/kiosco` | Dashboard, billetera en el navegador, kiosco verificador |
+| GET | `/`, `/verify`, `/verify/{id}` | Verificador por ID o por código QR |
+| GET | `/emisor`, `/billetera`, `/kiosco` | Espacio emisor local, billetera y kiosco interno |
+| GET | `/laboratorio`, `/laboratorio/panel` | Reproducción didáctica de PBFT y panel docente |
 | GET | `/health`, `/stats`, `/network`, `/events` | Estado, estadísticas, pares, eventos en tiempo real |
 | GET | `/blocks`, `/blocks/{index}` | Bloques (paginado) |
 | POST | `/blocks/mine` | Minar un bloque (admin; 409 en modo PBFT) |

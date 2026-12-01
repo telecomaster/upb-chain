@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Espacio emisor · UPB-Chain</title>
+  <link rel="stylesheet" href="/static/emisor-workspace.css">
+  <script type="module" src="/static/emisor-workspace.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><img src="/static/upb-simbolo.avif" width="48" height="34" alt=""><div><strong>Registro académico</strong><small>Universidad Privada Boliviana</small></div></div>
+    <div class="header-actions"><a href="/">Verificador público</a><button id="issuer-lock" type="button" hidden>Cerrar sesión local</button></div>
+  </header>
+  <div class="workspace">
+    <nav class="sidebar" aria-label="Espacio emisor" hidden id="issuer-nav">
+      <p class="eyebrow">Espacio emisor</p>
+      <button type="button" id="issuer-nav-records" aria-current="page">Credenciales</button>
+      <button type="button" id="issuer-nav-new">Emitir credencial</button>
+    </nav>
+    <main>
+      <section id="issuer-unlock-panel" class="unlock">
+        <p class="eyebrow">UPB-Chain</p>
+        <h1>Espacio emisor</h1>
+        <p>Desbloquea tu cuenta de emisor para consultar, emitir y revocar credenciales.</p>
+        <form id="issuer-unlock" autocomplete="off">
+          <label for="issuer-key">Llave privada del emisor</label>
+          <input id="issuer-key" type="password" required autocomplete="off" spellcheck="false" aria-describedby="issuer-key-help">
+          <small id="issuer-key-help">Se usa para firmar en este navegador y se elimina al cerrar la sesión local.</small>
+          <button type="submit" class="primary">Desbloquear cuenta</button>
+        </form>
+      </section>
+      <p id="issuer-error" class="failure" role="alert" hidden></p>
+      <section id="issuer-records" hidden aria-labelledby="issuer-records-heading">
+        <div class="section-head">
+          <div><h1 id="issuer-records-heading" tabindex="-1">Credenciales</h1><p>Emisión, estado e historial de credenciales académicas.</p></div>
+          <button type="button" class="primary" id="issuer-new">Emitir credencial</button>
+        </div>
+        <div class="list-head"><span id="issuer-address" class="address"></span><button type="button" id="issuer-refresh">Actualizar</button></div>
+        <p id="issuer-list-status" role="status"></p>
+        <ul id="issuer-list" class="records"></ul>
+        <section class="detail" id="issuer-detail" hidden aria-labelledby="issuer-detail-title">
+          <div class="section-head">
+            <div><p id="issuer-detail-id" class="eyebrow"></p><h2 id="issuer-detail-title" tabindex="-1"></h2></div>
+            <button type="button" id="issuer-detail-close">Cerrar detalle</button>
+          </div>
+          <p id="issuer-detail-status"></p>
+          <ol class="history" id="issuer-history"></ol>
+          <div id="issuer-links" class="actions"></div>
+          <button type="button" class="danger" id="issuer-revoke" hidden>Revocar credencial</button>
+          <form id="issuer-revoke-form" autocomplete="off" hidden>
+            <label for="issuer-reason">Motivo público de revocación</label>
+            <input id="issuer-reason" name="reason" required maxlength="240" aria-describedby="issuer-revoke-help">
+            <small id="issuer-revoke-help">El motivo queda registrado en la cadena. Evita nombres y otros datos personales.</small>
+            <div class="actions"><button type="submit" class="danger">Firmar y enviar revocación</button><button type="button" id="issuer-revoke-cancel">Cancelar</button></div>
+          </form>
+        </section>
+      </section>
+      <section id="issuer-create" hidden aria-labelledby="issuer-create-heading">
+        <h1 id="issuer-create-heading" tabindex="-1">Emitir credencial</h1>
+        <p>Revisa los datos antes de firmar.</p>
+        <form id="issuer-issue" autocomplete="off">
+          <div class="form-grid">
+            <label>Nombre del titular <span class="private-label">Privado</span><input name="holder" required maxlength="150"></label>
+            <label>Dirección UPB del titular<input name="recipient" required pattern="UPB[0-9A-F]{32}" maxlength="35" placeholder="UPB…" spellcheck="false"></label>
+            <label>Tipo de credencial<select name="kind"><option value="CERTIFICATION">Certificación</option><option value="DEGREE">Título de grado</option><option value="POSTGRADE">Posgrado</option><option value="TRANSCRIPT">Historial académico</option><option value="AWARD">Reconocimiento</option></select></label>
+            <label>Fecha de emisión<input name="date" type="date" required></label>
+            <label>Título de la credencial<input name="degree" required maxlength="160"></label>
+            <label>Programa académico<input name="program" required maxlength="160"></label>
+          </div>
+          <p class="form-help">El nombre queda en el registro privado. Usa el título y el programa para describir la credencial.</p>
+          <div class="actions"><button type="submit" class="primary">Previsualizar emisión</button><button type="button" id="issuer-issue-cancel">Cancelar</button></div>
+        </form>
+        <section id="issuer-review" class="detail" hidden aria-labelledby="issuer-review-title">
+          <p class="eyebrow">Vista pública</p>
+          <h2 id="issuer-review-title" tabindex="-1"></h2>
+          <dl id="issuer-review-facts"></dl>
+          <p id="issuer-review-recipient" class="form-help"></p>
+          <p class="form-help">El nombre y su sal se descargan en un archivo privado para compartir con el titular.</p>
+          <div class="actions"><button type="button" class="primary" id="issuer-issue-confirm">Firmar y emitir</button><button type="button" id="issuer-issue-back">Volver a editar</button></div>
+        </section>
+      </section>
+      <section id="issuer-private-record" class="detail private-record" hidden aria-labelledby="issuer-private-title">
+        <h2 id="issuer-private-title" tabindex="-1">Emisión enviada</h2>
+        <p id="issuer-submitted-id"></p>
+        <p>Descarga el registro privado y entrégalo al titular por un canal seguro. Contiene el nombre y los datos necesarios para demostrarlo más adelante.</p>
+        <div class="actions"><button type="button" id="issuer-download" class="primary">Descargar registro privado</button><button type="button" id="issuer-private-close">Cerrar</button></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

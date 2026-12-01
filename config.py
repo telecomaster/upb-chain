@@ -10,7 +10,7 @@ con un mensaje en español.
 import json
 import logging
 import re
-from typing import Annotated, List
+from typing import Annotated, List, Literal
 
 from jwt.algorithms import RSAAlgorithm
 from jwt.exceptions import InvalidKeyError
@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     authority_key_file: str = "data/keys/authority.json"
     # URL pública base para los QR de verificación (P1-3). Vacía = la del request.
     public_base_url: str = ""
+    # Origen del verificador para QR nuevos, sin cambiar las URLs de VC y did:web.
+    verifier_base_url: str = ""
+    # Superficie web de la red privada. La publicación externa usa el proxy de solo lectura.
+    web_profile: Literal["local", "academica", "laboratorio"] = "local"
     # Dominio del did:web de la UPB (P2-3), p. ej. "upb.edu.bo". Vacío = el host de
     # PUBLIC_BASE_URL (o el del request). did:web exige servir /.well-known/did.json por HTTPS
     # en ese dominio; eso lo debe disponer el despliegue (proxy inverso) en la Pi.

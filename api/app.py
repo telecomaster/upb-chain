@@ -19,6 +19,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -26,6 +27,7 @@ from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from string import Template
 from typing import List, Literal, Optional, Union
 
 from fastapi.exceptions import RequestValidationError
@@ -33,7 +35,7 @@ from fastapi.responses import JSONResponse
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, BackgroundTasks, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, FiniteFloat, StrictInt
 
 from config import ConfigError, Settings, load_settings, configure_logging
@@ -756,12 +758,33 @@ class VmAssembleRequest(BaseModel):
 # ── Endpoints: información general ───────────────────────────────────────────
 
 @router.get("/", response_class=HTMLResponse)
-async def root():
-    try:
-        with open("dashboard/templates/index.html", encoding="utf-8") as f:
-            return f.read()
-    except FileNotFoundError:
-        return "<h1>UPB-Chain API — <a href='/docs'>Documentación</a></h1>"
+async def root(node: NodeState = Depends(get_node)):
+    if node.settings.web_profile == "laboratorio":
+        return RedirectResponse("/laboratorio")
+    return _verificador()
+
+
+@router.get("/emisor", response_class=HTMLResponse)
+async def issuer_workspace(request: Request):
+    """El acceso interactivo al emisor se ofrece en la interfaz local de confianza."""
+    if (not request.client or request.client.host not in _HOSTS_LOCALES
+            or not _nombre_loopback(_host_de_cabecera(request.headers.get("host", "")))):
+        raise HTTPException(403, "El espacio emisor está disponible en la interfaz local")
+    return HTMLResponse(_plantilla_dashboard("emisor.html"), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/laboratorio", response_class=HTMLResponse)
+async def lab_workspace():
+    return _plantilla_dashboard("laboratorio.html")
+
+
+@router.get("/laboratorio/panel", response_class=HTMLResponse)
+async def lab_dashboard():
+    return _plantilla_dashboard("index.html")
+
+
+def _plantilla_dashboard(nombre: str) -> str:
+    return (Path("dashboard/templates") / nombre).read_text(encoding="utf-8")
 
 
 @router.get("/billetera", response_class=HTMLResponse)
@@ -1810,8 +1833,8 @@ async def verify_credential_public(credential_id: str, node: NodeState = Depends
 
 
 def _url_verificacion(node: NodeState, request: Request, credential_id: str) -> str:
-    """URL pública de la página de verificación (PUBLIC_BASE_URL o la del request)."""
-    base = node.settings.public_base_url or str(request.base_url)
+    """URL del verificador o, si no se configuró, la base pública del nodo."""
+    base = node.settings.verifier_base_url or node.settings.public_base_url or str(request.base_url)
     return f"{base.rstrip('/')}/verify/{credential_id}"
 
 
@@ -1827,22 +1850,27 @@ async def credential_qr(credential_id: str, request: Request, node: NodeState = 
     return Response(content=buf.getvalue(), media_type="image/png")
 
 
-_VERIFY_COLORS = {"CONFIRMED": "#15803d", "PENDING": "#b45309", "REVOKED": "#b91c1c",
-                  "EXPIRED": "#b91c1c", "NOT_FOUND": "#4b5563"}
+_TONO_VERIFICACION = {"CONFIRMED": "ok", "PENDING": "warn", "REVOKED": "fail",
+                      "EXPIRED": "fail", "NOT_FOUND": "neutral"}
 
-_VERIFY_PAGE = """<!doctype html>
-<html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Verificación de credencial UPB</title>
-<style>body{{font-family:system-ui,sans-serif;margin:0;background:#f3f4f6;color:#111}}
-main{{max-width:480px;margin:0 auto;padding:16px}}
-.card{{background:#fff;border-radius:12px;padding:20px;box-shadow:0 1px 4px #0002}}
-.v{{font-size:1.8rem;font-weight:700;color:{color};margin:0 0 4px}}
-dl{{margin:16px 0 0}}dt{{font-size:.75rem;color:#6b7280;margin-top:10px}}
-dd{{margin:0;word-break:break-all}}</style></head>
-<body><main><div class="card">
-<p style="margin:0;color:#6b7280">UPB-Chain · Verificación de credencial</p>
-<h1 class="v">{verdict}</h1><p>{reason}</p><dl>{resumen}</dl>{detalles}</div></main></body></html>"""
+
+def _verificador(veredicto="Verificar una credencial", motivo="Ingresa el ID o escanea el código QR.",
+                 tono="neutral", resultado="", estado_http=200):
+    body = Template(_plantilla_dashboard("verificador.html")).substitute(
+        veredicto=html.escape(veredicto), motivo=html.escape(motivo), tono=tono, resultado=resultado)
+    return HTMLResponse(body, status_code=estado_http, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/verify", response_class=HTMLResponse)
+async def verify_lookup(id: str | None = None):
+    """Consulta manual con el mismo destino que los códigos QR."""
+    if id is None:
+        return _verificador()
+    credential_id = id.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", credential_id):
+        return _verificador("Identificador inválido", "El ID tiene 32 caracteres hexadecimales.",
+                            "warn", estado_http=400)
+    return RedirectResponse(f"/verify/{credential_id}", status_code=303)
 
 
 @router.get("/verify/{credential_id}", response_class=HTMLResponse)
@@ -1855,25 +1883,30 @@ async def verify_page(credential_id: str, node: NodeState = Depends(get_node)):
         return "".join(f"<dt>{html.escape(k)}</dt><dd>{html.escape(str(v))}</dd>"
                        for k, v in campos if v is not None and v != "")
 
-    resumen = filas([("Título", cred.get("degree")), ("Institución", cred.get("institution")),
-                     ("Fecha de emisión", cred.get("issue_date")), ("ID", credential_id)])
-    detalles = ""
+    motivo = st["reason"]
+    if st["status"] == "REVOKED":
+        motivo = "La institución emisora retiró la validez de esta credencial."
+    tono = _TONO_VERIFICACION.get(st["status"], "neutral")
+    resultado = ""
     if cred:
+        resumen = filas([("Institución emisora", cred.get("institution")),
+                         ("Fecha de emisión", cred.get("issue_date"))])
+        titulo = html.escape(cred.get("degree") or "Credencial académica")
         academicos = filas([("Programa", cred.get("program")), ("Tipo", cred.get("credential_type")),
                             ("Fecha de expiración", cred.get("expiry_date"))])
-        registro = filas([("Emisor", cred.get("issuer_address")),
+        registro = filas([("ID de credencial", credential_id), ("Emisor", cred.get("issuer_address")),
                           ("Raíz del compromiso (datos personales)", cred.get("fields_root")),
                           ("Bloque", st.get("block_index")), ("Confirmaciones", st.get("confirmations"))])
-        detalles = (f"<details><summary>Detalles académicos</summary><dl>{academicos}</dl></details>"
-                    f"<details><summary>Registro en cadena</summary><dl>{registro}</dl></details>")
-    motivo = st["reason"]
+        resultado = (f'<div class="ficha-cuerpo"><p class="categoria">Credencial académica</p>'
+                     f'<h2 class="titulo-credencial">{titulo}</h2><dl class="datos-principales">{resumen}</dl>'
+                     '<p class="privacidad">La consulta pública no muestra el nombre ni la nota del titular.</p>'
+                     f'<details><summary>Detalles académicos</summary><dl>{academicos}</dl></details>'
+                     f'<details><summary>Registro en cadena</summary><dl>{registro}</dl></details></div>')
     if st.get("pending_revocation"):
-        # La revocación ya está en el mempool: el empleador debe saberlo antes de que se mine.
-        motivo += ". ⚠ Revocación pendiente de minado: el emisor ya pidió revocarla."
-    body = _VERIFY_PAGE.format(
-        color=_VERIFY_COLORS.get(st["status"], "#4b5563"),
-        verdict=html.escape(st["verdict"]), reason=html.escape(motivo), resumen=resumen, detalles=detalles)
-    return HTMLResponse(body, status_code=404 if st["status"] == "NOT_FOUND" else 200)
+        tono = "warn"
+        motivo = "Revocación pendiente: el emisor solicitó revocarla y la red aún no la confirmó."
+    return _verificador(st["verdict"], motivo, tono, resultado,
+                        404 if st["status"] == "NOT_FOUND" else 200)
 
 
 # ── Kiosco verificador (idea 4) ───────────────────────────────────────────────
@@ -2562,8 +2595,21 @@ def create_app(settings: Optional[Settings] = None,
         app.mount("/static", StaticFiles(directory="dashboard/static"), name="static")
     except Exception:
         pass
-    app.include_router(router)
-    app.include_router(build_openbadge_issuer_router(settings))
+    web_router = APIRouter()
+    for route in router.routes:
+        path = route.path
+        if settings.web_profile == "academica" and (
+            path.startswith(("/laboratorio", "/vm/", "/contracts/vm", "/ai/"))
+            or path in {"/security/attack-simulation", "/security/eclipse-simulation",
+                        "/security/crypto-benchmark"}
+        ):
+            continue
+        if settings.web_profile == "laboratorio" and path == "/emisor":
+            continue
+        web_router.routes.append(route)
+    app.include_router(web_router)
+    if settings.web_profile != "laboratorio":
+        app.include_router(build_openbadge_issuer_router(settings))
     return app
 
 

@@ -334,3 +334,27 @@ Así se validó la guía antes del despliegue (4 réplicas, mTLS, un bloque conf
 ~5 s después de lanzar los 4 procesos; commit visible en las 4 en ~0,2 s; credencial firmada en el
 navegador y VC verificada con `verificar_vc.py` desde otra réplica; réplica muerta, colgada,
 "Pi 1" apagada (2 réplicas) y réplica borrada: todas se recuperan solas.
+## Superficies web
+
+En el nodo académico, usar `WEB_PROFILE=academica` y mantener FastAPI en loopback.
+El espacio emisor está en `/emisor` y la billetera en `/billetera`. El espacio emisor
+requiere una conexión local y firma con la billetera del emisor en el navegador.
+
+Publicar la [lista de rutas del verificador](../deploy/nginx/verificador.conf) en un
+sitio independiente que apunte al API de la red emisora. Ajustar la escucha y el
+destino del ejemplo y validar con `nginx -t`. En un dominio público, habilitar HTTPS
+con un certificado para ese dominio. El proxy sirve solo los resultados de verificación,
+la consulta manual y sus dos recursos estáticos. El sitio de Open Badges, si se usa,
+mantiene su [configuración propia](emisor_openbadge.md).
+
+En las réplicas emisoras, configurar `VERIFIER_BASE_URL` con el origen accesible del
+verificador para que los QR nuevos lo abran directamente. Los QR ya emitidos conservan
+su URL original. `PUBLIC_BASE_URL` y `DID_WEB_DOMAIN` siguen administrando las URLs
+de interoperabilidad, por lo que se conservan al cambiar de interfaz.
+
+En la red docente independiente, usar `WEB_PROFILE=laboratorio`, con su propio
+`DATA_DIR`, configuración P2P y datos de práctica. La raíz abre `/laboratorio`,
+y `/laboratorio/panel` conserva la telemetría y los ejercicios de la red docente.
+Después de aplicar la configuración, comprobar la salud de las réplicas, una consulta
+manual en el proxy y que `/emisor`, `/laboratorio` y los endpoints de administración
+respondan 404 desde ese proxy.

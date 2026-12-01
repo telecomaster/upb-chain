@@ -52,6 +52,6 @@ async def test_historial_desconocido_y_emisor_vacio(client):
 
 @pytest.mark.asyncio
 async def test_dashboard_contiene_formularios(client):
-    t = (await client.get("/")).text
+    t = (await client.get("/laboratorio/panel")).text
     for ident in ("revoke-id", "revoke-reason", "revoke-btn", "history-addr", "history-list"):
         assert f'id="{ident}"' in t

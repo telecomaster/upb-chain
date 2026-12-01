@@ -1,0 +1,98 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#18271f, #edece2);
+  --muted: light-dark(#52665a, #adbeb1);
+  --paper: light-dark(#fff, #202923);
+  --rail: light-dark(#f1f4ec, #161f19);
+  --line: light-dark(#d6e0d2, #3b4c40);
+  --green: light-dark(#215138, #bde0b8);
+  --green-ink: light-dark(#fff, #172b1c);
+  --success: light-dark(#235c42, #bde0b8);
+  --success-bg: light-dark(#e7f3e8, #263c2e);
+  --error: light-dark(#91332c, #ffb5ab);
+  --error-bg: light-dark(#f9eae7, #482b2a);
+  --pending: light-dark(#745307, #f3cb70);
+  --pending-bg: light-dark(#fbf0d5, #42371f);
+  font: 16px/1.55 "Segoe UI", system-ui, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+a { color: var(--success); }
+button, input, select { font: inherit; }
+button, input, select { color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: .55rem .75rem; }
+button { cursor: pointer; font-weight: 600; }
+button:hover { background: var(--rail); }
+button:disabled { opacity: .55; cursor: wait; }
+button.primary { background: var(--green); color: var(--green-ink); border-color: var(--green); }
+button.primary:hover { filter: brightness(1.15); }
+button.danger { color: var(--error); }
+:is(a, button, input, select):focus-visible { outline: 2px solid var(--success); outline-offset: 3px; }
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.55rem); line-height: 1.15; letter-spacing: -.035em; margin-bottom: .25rem; }
+h2 { font-size: clamp(1.15rem, 3vw, 1.4rem); line-height: 1.2; }
+p, small { color: var(--muted); }
+small { display: block; }
+form { display: grid; gap: .65rem; }
+label { display: block; font-weight: 600; }
+label input, label select { display: block; width: 100%; min-width: 0; margin-top: .25rem; }
+.masthead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .65rem 1rem; padding: 1rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: .75rem; line-height: 1.25; }
+.brand img { flex: none; }
+@media (prefers-color-scheme: dark) {
+  .brand img { object-fit: contain; padding: 4px; border-radius: 5px; background: #fff; }
+}
+.brand small { margin-top: .2rem; }
+.header-actions { display: flex; gap: .85rem; align-items: center; flex-wrap: wrap; font-size: .9rem; }
+.workspace { display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: calc(100dvh - 76px); }
+.sidebar { width: clamp(170px, 22vw, 245px); padding: 1.75rem .9rem; background: var(--rail); border-right: 1px solid var(--line); }
+.sidebar .eyebrow { padding: 0 .7rem; margin: 0 0 .5rem; }
+.sidebar button { display: block; width: 100%; border-color: transparent; background: transparent; text-align: left; }
+.sidebar button[aria-current="page"], .sidebar button:hover { color: var(--success); background: var(--success-bg); }
+main { grid-column: 2; width: 100%; max-width: 1120px; padding: clamp(1rem, 4vw, 2.75rem); overflow-wrap: anywhere; }
+.unlock { max-width: 33rem; margin: clamp(.75rem, 4vw, 2.5rem) auto 0; }
+.unlock h1 { margin-top: .3rem; }
+.unlock form { margin-top: 1.25rem; padding: 1rem; background: var(--rail); border: 1px solid var(--line); border-radius: 10px; }
+.unlock button { justify-self: start; margin-top: .3rem; }
+.eyebrow { text-transform: uppercase; letter-spacing: .095em; font-size: .74rem; font-weight: 700; }
+.section-head, .list-head, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1rem; }
+.section-head, .list-head { justify-content: space-between; }
+.list-head { margin: 1.4rem 0 .45rem; }
+.address, .record-row small { font: .82rem/1.5 ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
+#issuer-list-status { font-size: .88rem; }
+.records { list-style: none; margin: .6rem 0 0; padding: 0; border-top: 1px solid var(--line); }
+.records:empty { border-top: 0; }
+.record-row { display: grid; grid-template-columns: minmax(0, 1fr) 10rem 6.6rem auto; gap: .75rem; align-items: center; min-width: 0; padding: .8rem 0; border-bottom: 1px solid var(--line); }
+.record-row button { justify-self: end; }
+.record-row strong { display: block; }
+.status { justify-self: start; border-radius: 12px; padding: .18rem .6rem; font-size: .82rem; color: var(--success); background: var(--success-bg); }
+.status[data-state="PENDING"], .status[data-state="EXPIRED"] { color: var(--pending); background: var(--pending-bg); }
+.status[data-state="REVOKED"] { color: var(--error); background: var(--error-bg); }
+.date { color: var(--muted); font-size: .9rem; }
+.detail { background: var(--rail); border: 1px solid var(--line); border-radius: 10px; margin-top: 1.05rem; padding: clamp(.8rem, 2vw, 1.25rem); }
+.detail h2 { margin-top: .15rem; }
+.detail p + p, .detail .actions, .detail > p, .detail .danger, .detail form, .detail dl { margin-top: .55rem; }
+.detail .form-help { margin: .75rem 0; }
+.history { margin: .6rem 0; padding-left: 1.35rem; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem 1rem; }
+#issuer-issue { max-width: 44rem; margin-top: 1rem; }
+.form-help { font-size: .88rem; }
+.private-label { font-size: .72rem; margin-left: .15rem; color: var(--muted); font-weight: 400; }
+.failure { padding: .65rem .8rem; margin: .85rem 0; background: var(--error-bg); color: var(--error); border-radius: 8px; }
+dl { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; }
+dt { font-size: .82rem; color: var(--muted); }
+dd { font-weight: 600; }
+@media (max-width: 715px) {
+  .workspace { display: block; min-height: initial; }
+  .sidebar { display: flex; flex-wrap: wrap; gap: .25rem; width: 100%; padding: .5rem .75rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  .sidebar button { width: auto; }
+  .sidebar .eyebrow { display: none; }
+}
+@media (max-width: 490px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .record-row { grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .55rem; }
+  .record-row .date { display: none; }
+  .record-row button { grid-area: 1/2/3/3; }
+}

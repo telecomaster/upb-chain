@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Laboratorio de consenso | UPB-Chain</title>
+  <link rel="stylesheet" href="/static/laboratorio.css">
+  <script src="/static/laboratorio.js" defer></script>
+</head>
+<body>
+  <header class="lab-header">
+    <div class="lab-shell lab-header-inner">
+      <a class="lab-brand" href="/laboratorio" aria-label="Inicio del laboratorio UPB-Chain">
+        <img class="lab-mark" src="/static/upb-marca-blanca.avif" width="82" height="19" alt="">
+        <span><strong>UPB-Chain Lab</strong><small>Laboratorio docente</small></span>
+      </a>
+      <nav aria-label="Navegación del laboratorio">
+        <a class="lab-button lab-button-outline" href="/laboratorio/panel">Panel técnico <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main class="lab-shell lab-main">
+    <div class="lab-intro">
+      <div>
+        <p class="lab-kicker">Consenso <span aria-hidden="true">/</span> PBFT</p>
+        <h1>Caída del nodo primario</h1>
+        <p class="lab-intro-description">Cuatro réplicas, una caída y un cambio de vista.</p>
+      </div>
+      <span class="lab-badge">Simulación local</span>
+    </div>
+
+    <section class="lab-grid" aria-label="Reproducción de consenso">
+      <section class="lab-panel" aria-labelledby="lab-replicas">
+        <div class="lab-panel-heading">
+          <h2 id="lab-replicas">Réplicas</h2>
+          <span class="lab-view" id="lab-view">Vista 0</span>
+        </div>
+        <ul class="lab-replicas">
+          <li class="lab-replica" data-replica-state="primary"><strong>Réplica 1</strong><span>Primario</span></li>
+          <li class="lab-replica" data-replica-state="online"><strong>Réplica 2</strong><span>En línea</span></li>
+          <li class="lab-replica" data-replica-state="online"><strong>Réplica 3</strong><span>En línea</span></li>
+          <li class="lab-replica" data-replica-state="online"><strong>Réplica 4</strong><span>En línea</span></li>
+        </ul>
+        <div class="lab-quorum">
+          <div><span class="lab-muted">Firmas requeridas</span><strong id="lab-signatures">0 de 3</strong></div>
+          <span id="lab-block-state">Bloque pendiente</span>
+        </div>
+        <div class="lab-controls">
+          <div class="lab-range-heading">
+            <label for="lab-position">Reproducción</label>
+            <output id="lab-time" for="lab-position">0,0 s</output>
+          </div>
+          <input id="lab-position" type="range" min="0" max="4" step="1" value="0" aria-valuetext="0,0 segundos" disabled>
+          <button type="button" class="lab-button lab-button-primary" id="lab-play" disabled>Reproducir</button>
+        </div>
+      </section>
+      <section class="lab-panel" aria-labelledby="lab-timeline-title">
+        <div class="lab-panel-heading"><h2 id="lab-timeline-title">Cronología</h2></div>
+        <ol class="lab-events">
+          <li><button type="button" data-step="0" aria-current="step" disabled><time datetime="PT0S">0,0 s</time><span>Red estable</span></button></li>
+          <li><button type="button" data-step="1" disabled><time datetime="PT1.2S">1,2 s</time><span>Primario desconectado</span></button></li>
+          <li><button type="button" data-step="2" disabled><time datetime="PT3S">3,0 s</time><span>Cambio de vista</span></button></li>
+          <li><button type="button" data-step="3" disabled><time datetime="PT3.6S">3,6 s</time><span>Nueva propuesta</span></button></li>
+          <li><button type="button" data-step="4" disabled><time datetime="PT4.2S">4,2 s</time><span>Bloque confirmado</span></button></li>
+        </ol>
+        <p class="lab-event-detail" id="lab-event" aria-live="polite">Réplica 1 es el primario. Las cuatro réplicas están en línea.</p>
+      </section>
+    </section>
+    <noscript><p class="lab-muted">Activa JavaScript para reproducir y explorar esta cronología.</p></noscript>
+  </main>
+</body>
+</html>

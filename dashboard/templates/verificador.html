@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Verificación de credenciales | UPB</title>
+  <link rel="stylesheet" href="/static/verificador.css">
+</head>
+<body>
+  <header class="cabecera">
+    <div class="cabecera-contenido">
+      <a class="marca" href="/verify">
+        <img src="/static/upb-simbolo.avif" width="48" height="34" alt="">
+        <span><strong>Universidad Privada Boliviana</strong><span>Registro académico</span></span>
+      </a>
+    </div>
+  </header>
+
+  <main class="verificador">
+    <p class="seccion">Verificación de credenciales</p>
+    <article class="ficha" aria-labelledby="veredicto">
+      <div class="estado estado-${tono}" id="veredicto">
+        <span class="estado-icono" aria-hidden="true"></span>
+        <div>
+          <h1 class="v">${veredicto}</h1>
+          <p>${motivo}</p>
+        </div>
+      </div>
+      ${resultado}
+    </article>
+
+    <form class="consulta" action="/verify" method="get">
+      <label for="id-credencial">Verificar por ID</label>
+      <div class="consulta-controles">
+        <input id="id-credencial" name="id" type="text" placeholder="ID de la credencial"
+          autocomplete="off" autocapitalize="none" spellcheck="false" required
+          maxlength="32" pattern="[a-fA-F0-9]{32}" aria-describedby="guia-id">
+        <button type="submit">Verificar</button>
+      </div>
+      <p id="guia-id">El ID de 32 caracteres aparece junto al código QR del diploma.</p>
+    </form>
+  </main>
+
+  <footer class="pie"><span>UPB-Chain</span></footer>
+</body>
+</html>

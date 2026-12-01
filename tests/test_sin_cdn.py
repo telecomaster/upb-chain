@@ -37,7 +37,7 @@ def test_api_no_incrusta_scripts_externos():
 async def test_vendor_del_panel_se_sirve(tmp_path):
     app = make_app(tmp_path)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
-        html = (await c.get("/")).text
+        html = (await c.get("/laboratorio/panel")).text
         for ruta in ("/static/vendor/chart.umd.js", "/static/vendor/tailwind.css"):
             assert ruta in html
             r = await c.get(ruta)
