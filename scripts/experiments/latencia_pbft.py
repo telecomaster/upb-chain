@@ -1,10 +1,13 @@
-"""Compara confirmación PBFT con y sin analítica, en dos redes desechables de loopback.
+"""Compara confirmación PBFT con y sin analítica, en dos redes desechables con acceso HTTP por loopback.
 
 Uso: python scripts/experiments/latencia_pbft.py base.json analitica.json --votes 2
 Cada JSON contiene genesis_hash, transfer_network_id (upb-bench-<fase>:pbft),
 transfer_activation_height (entero), p2p_tls ("on" u "off") y replicas. Indicar
 cuatro réplicas en el orden PBFT, cada una con id, url (http://127.0.0.1:puerto),
-address (127.0.0.1:puerto P2P) y public_key (hexadecimal). Preparar directorios
+address (127.0.0.1:puerto P2P) y public_key (hexadecimal). Con el campo opcional
+p2p_address_scope="private-lan", address también admite una IPv4 privada RFC 1918
+y su puerto anunciado. Cada url sigue apuntando al puerto HTTP local reenviado
+a esa réplica; la dirección P2P solo sirve para cotejar la topología. Preparar directorios
 de datos, identidades, llaves, dominios y puertos exclusivos para cada red.
 Con --secuencial, iniciar solo la red sin analítica y hacer el recambio al aviso.
 
@@ -16,6 +19,7 @@ import argparse
 import asyncio
 from collections import Counter
 from contextlib import AsyncExitStack
+from ipaddress import IPv4Address, IPv4Network
 import json
 import math
 from pathlib import Path
@@ -67,11 +71,21 @@ def _campos(datos, mensaje, **esperados):
     _exigir(all(_igual(datos.get(k), v) for k, v in esperados.items()), mensaje)
 
 
-def _puerto(valor, prefijo):
-    patron = re.escape(prefijo) + r"127\.0\.0\.1:([1-9][0-9]{0,4})"
+_REDES_PRIVADAS = tuple(IPv4Network(red) for red in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def _extremo(valor, prefijo, *, permitir_lan=False):
+    patron = re.escape(prefijo) + r"([0-9.]+):([1-9][0-9]{0,4})"
     resultado = re.fullmatch(patron, valor) if isinstance(valor, str) else None
-    _exigir(resultado and int(resultado[1]) <= 65535, "Se requiere una dirección loopback explícita")
-    return int(resultado[1])
+    _exigir(resultado and int(resultado[2]) <= 65535, "Se requiere una dirección IPv4 y un puerto explícitos")
+    try:
+        ip = IPv4Address(resultado[1])
+    except ValueError:
+        raise BenchmarkError("Dirección IPv4 inválida") from None
+    if resultado[1] != "127.0.0.1":
+        _exigir(permitir_lan and any(ip in red for red in _REDES_PRIVADAS),
+                "Dirección fuera del alcance del manifiesto")
+    return str(ip), int(resultado[2])
 
 
 def _normalizar(manifiesto):
@@ -88,28 +102,30 @@ def _normalizar(manifiesto):
     replicas = manifiesto.get("replicas")
     _exigir(isinstance(replicas, list) and len(replicas) == REPLICAS,
             "Se requieren cuatro réplicas")
-    puertos = set()
+    alcance = manifiesto.get("p2p_address_scope", "loopback")
+    _exigir(alcance in ("loopback", "private-lan"), "Alcance de direcciones P2P inválido")
+    extremos = set()
     ids = set()
     llaves = set()
     copia = []
     for replica in replicas:
         _exigir(isinstance(replica, dict), "Réplica inválida")
-        api = _puerto(replica.get("url"), "http://")
-        p2p = _puerto(replica.get("address"), "")
+        api = _extremo(replica.get("url"), "http://")
+        p2p = _extremo(replica.get("address"), "", permitir_lan=alcance == "private-lan")
         rid = replica.get("id")
         pk = replica.get("public_key")
         _exigir(isinstance(rid, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", rid), "ID inválido")
         _exigir(isinstance(pk, str) and re.fullmatch(r"(?:[a-fA-F0-9]{2}){1,256}", pk),
                 "Llave PBFT inválida")
-        _exigir(api != p2p and not {api, p2p} & puertos and rid not in ids
-                and pk.lower() not in llaves, "Réplica, llave o puerto repetido")
-        puertos.update((api, p2p))
+        _exigir(api != p2p and not {api, p2p} & extremos and rid not in ids
+                and pk.lower() not in llaves, "Réplica, llave o dirección repetida")
+        extremos.update((api, p2p))
         ids.add(rid)
         llaves.add(pk.lower())
         copia.append({k: replica[k] for k in ("id", "url", "address", "public_key")})
     datos = {"genesis_hash": genesis, "transfer_network_id": dominio,
              "transfer_activation_height": altura, "p2p_tls": tls, "replicas": copia}
-    return datos, puertos, ids, llaves
+    return datos, extremos, ids, llaves
 
 
 class _HTTP:
@@ -195,8 +211,8 @@ def _red(datos, replicas, actual):
                 "Par inválido")
         direccion = esperados.pop(par["node_id"], None)
         _exigir(direccion is not None and par.get("is_active") is True
-                and par.get("host") == "127.0.0.1" and type(par.get("port")) is int
-                and f"127.0.0.1:{par['port']}" == direccion, "Par inactivo o ajeno al ensayo")
+                and type(par.get("port")) is int
+                and f"{par.get('host')}:{par['port']}" == direccion, "Par inactivo o ajeno al ensayo")
 
 
 async def _limpia(http, manifiesto, replica):
@@ -533,9 +549,9 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
     _exigir(type(interval) in (int, float) and 0.5 <= interval <= 2,
             "Intervalo entre votos fuera de rango")
     _exigir(type(drain) in (int, float) and 1 <= drain <= 10, "Drenaje fuera de rango")
-    base, puertos_a, ids_a, llaves_a = _normalizar(baseline)
-    carga, puertos_b, ids_b, llaves_b = _normalizar(analytics)
-    _exigir(not (puertos_a & puertos_b or ids_a & ids_b or llaves_a & llaves_b)
+    base, extremos_a, ids_a, llaves_a = _normalizar(baseline)
+    carga, extremos_b, ids_b, llaves_b = _normalizar(analytics)
+    _exigir(not (extremos_a & extremos_b or ids_a & ids_b or llaves_a & llaves_b)
             and base["transfer_network_id"] != carga["transfer_network_id"],
             "Las fases requieren despliegues desechables distintos")
     for campo in ("genesis_hash", "transfer_activation_height", "p2p_tls"):

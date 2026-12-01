@@ -72,7 +72,7 @@ class FaseSimulada:
         if ruta == "/network":
             return {"node_id": nodo, "address": replica["address"], "total_peers": 3,
                     "active_peers": 3, "peers": [
-                        {"node_id": r["id"], "host": "127.0.0.1",
+                        {"node_id": r["id"], "host": r["address"].split(":")[0],
                          "port": int(r["address"].split(":")[1]), "is_active": True, "height": altura}
                         for r in replicas if r["id"] != nodo]}
         if ruta == "/blocks/0":
@@ -185,6 +185,72 @@ async def test_solo_origenes_http_de_loopback_literales(fases, host):
     with pytest.raises(BenchmarkError):
         await measure(*(f.manifiesto for f in fases), transport=transporte(fases, solicitudes))
     assert not solicitudes
+
+
+def _anunciar_lan(fases):
+    # Dos equipos sintéticos por fase, dos réplicas por equipo y puertos P2P reutilizados.
+    for n, fase in enumerate(fases):
+        fase.manifiesto["p2p_address_scope"] = "private-lan"
+        for i, replica in enumerate(fase.manifiesto["replicas"]):
+            replica["address"] = f"10.23.{n}.{1 + i // 2}:{31000 + i % 2}"
+
+
+@pytest.mark.asyncio
+async def test_pares_lan_fijados_solo_como_datos_del_preflight(fases):
+    _anunciar_lan(fases)
+    solicitudes = []
+    informe = await measure(*(f.manifiesto for f in fases), votes=1,
+                            transport=transporte(fases, solicitudes))
+    assert informe["completo"], informe
+    assert {r.url.host for r in solicitudes} == {"127.0.0.1"}
+    assert len([r for r in solicitudes if r.method == "POST"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_par_lan_discrepante_detiene_ambas_fases_antes_del_primer_voto(fases):
+    _anunciar_lan(fases)
+    solicitudes = []
+
+    def cambiar_par(request, fase, replica, valor):
+        if fase is fases[1] and request.url.path == "/network":
+            valor["peers"][0]["host"] = "10.23.9.9"
+        return valor
+
+    with pytest.raises(BenchmarkError):
+        await measure(*(f.manifiesto for f in fases), votes=1,
+                      transport=transporte(fases, solicitudes, cambiar_par))
+    assert solicitudes and all(r.method == "GET" for r in solicitudes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("campo", ["address", "url", "id", "public_key"])
+async def test_fases_lan_con_extremo_o_identidad_compartidos_no_hacen_consultas(fases, campo):
+    _anunciar_lan(fases)
+    base, carga = (fase.manifiesto["replicas"] for fase in fases)
+    carga[0][campo] = base[0][campo]
+    solicitudes = []
+    with pytest.raises(BenchmarkError, match="despliegues desechables distintos"):
+        await measure(*(f.manifiesto for f in fases), transport=transporte(fases, solicitudes))
+    assert not solicitudes
+
+
+@pytest.mark.parametrize("caso", ["sin-opcion", "opcion-invalida", "ip-publica", "api-lan", "par-repetido"])
+def test_manifiesto_lan_rechaza_destinos_fuera_del_alcance(fases, caso):
+    _anunciar_lan(fases)
+    datos = fases[0].manifiesto
+    replicas = datos["replicas"]
+    if caso == "sin-opcion":
+        del datos["p2p_address_scope"]
+    elif caso == "opcion-invalida":
+        datos["p2p_address_scope"] = "otra"
+    elif caso == "ip-publica":
+        replicas[0]["address"] = "192.0.2.1:31000"
+    elif caso == "api-lan":
+        replicas[0]["url"] = "http://" + replicas[0]["address"]
+    else:
+        replicas[0]["address"] = replicas[1]["address"]
+    with pytest.raises(BenchmarkError):
+        latencia_pbft._normalizar(datos)
 
 
 @pytest.mark.asyncio

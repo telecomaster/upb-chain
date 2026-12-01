@@ -45,6 +45,8 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     sintéticos en dos redes desechables de cuatro réplicas, con y sin consultas de analítica.
     Comprueba identidad, membresía y topología antes de escribir. Registra mediana y p95
     hasta observar la prueba Merkle en las cuatro réplicas y exige un certificado PBFT válido.
+    Con `p2p_address_scope="private-lan"`, el manifiesto coteja las direcciones P2P
+    privadas anunciadas y conserva todos los destinos HTTP en loopback.
     La medición sostenida en LAN requiere una red desechable y una ventana de release.
   - [x] **Fases PBFT por turnos.** Con `--secuencial`, el arnés de loopback espera el recambio
     de red en la terminal y comprueba la segunda fase justo antes de enviar votos. Si el
