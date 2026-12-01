@@ -7,6 +7,7 @@ import logging
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import islice, pairwise
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("upb_chain.ai.analytics")
@@ -71,11 +72,11 @@ class ChainAnalytics:
         if len(chain) < 2:
             return 0.0
         # Se excluye el génesis (índice 0): su timestamp no es un intervalo de minado
-        times = [b["header"]["timestamp"] for b in chain[1:] if "header" in b]
+        times = [b["header"]["timestamp"] for b in islice(chain, 1, None) if "header" in b]
         if len(times) < 2:
             return 0.0
-        intervals = [times[i] - times[i - 1] for i in range(1, len(times))]
-        return round(sum(intervals) / len(intervals), 3)
+        intervals = (actual - anterior for anterior, actual in pairwise(times))
+        return round(sum(intervals) / (len(times) - 1), 3)
 
     def _compute_tps(self, chain: List[dict]) -> float:
         if len(chain) < 2:
@@ -85,7 +86,7 @@ class ChainAnalytics:
         elapsed = last_ts - first_ts
         if elapsed <= 0:
             return 0.0
-        total_tx = sum(len(b.get("transactions", [])) for b in chain[1:])
+        total_tx = sum(len(b.get("transactions", [])) for b in islice(chain, 1, None))
         return round(total_tx / elapsed, 6)
 
     def _daily_counts(self, chain: List[dict]) -> Dict[str, int]:

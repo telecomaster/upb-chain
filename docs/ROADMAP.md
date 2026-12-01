@@ -173,6 +173,9 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Recorrido de transacciones en analítica.** El informe calcula la distribución por tipo,
     los remitentes principales y el resumen de credenciales en una pasada por las transacciones
     de cada bloque. Conserva el orden de los empates y el contador local de verificaciones.
+  - [x] **Memoria del tiempo de bloque y TPS.** El informe calcula estas métricas sin copiar
+    la lista de bloques ni guardar las diferencias entre marcas temporales. Conserva el
+    orden de los intervalos, la exclusión del génesis y el redondeo previo.
   - [x] **Concurrencia de analítica.** `GET /ai/analytics` admite un informe activo por nodo y
     responde 503 con `Retry-After: 1` mientras está ocupado. El informe se arma fuera del ciclo de
     la API con una vista coherente de bloques y emisores. La regresión comprueba que `/health`

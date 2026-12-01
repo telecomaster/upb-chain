@@ -133,3 +133,82 @@ async def test_analitica_recorre_una_vez_las_transacciones(tmp_path, monkeypatch
         assert recorridos == [[(1, 1), (1, 2), (1, 2), (1, 2), (1, 2)]]
     finally:
         cadena.close()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_analitica_mide_el_orden_canonico_sin_copiar_la_lista_de_vistas(tmp_path, monkeypatch):
+    app = make_app(tmp_path, "intervalos", consensus="pow", peers=[], admin_api_key="")
+    otra_app = make_app(tmp_path, "rama", consensus="pow", peers=[], admin_api_key="")
+    nodo = app.state.node
+    cadena = nodo.blockchain
+    otra_cadena = otra_app.state.node.blockchain
+    analizar = nodo.chain_analytics.analyze
+    cortes_por_consulta = []
+    inicio = GENESIS_TIMESTAMP + 86_400
+    votante, otro_votante = Wallet.generate(), Wallet.generate()
+
+    class VistasObservadas(list):
+        def __init__(self, bloques):
+            super().__init__(bloques)
+            self.cortes = []
+
+        def __getitem__(self, indice):
+            if isinstance(indice, slice):
+                self.cortes.append(indice)
+            return super().__getitem__(indice)
+
+    def observar(bloques, **argumentos):
+        vistas = VistasObservadas(bloques)
+        informe = analizar(vistas, **argumentos)
+        cortes_por_consulta.append(vistas.cortes)
+        return informe
+
+    async def minar(cliente, destino, billetera, altura, intervalo):
+        voto = _voto(billetera, altura, altura)
+        admision = await cliente.post("/transactions", json=voto.to_dict())
+        assert admision.status_code == 200, admision.text
+        with monkeypatch.context() as reloj:
+            reloj.setattr(destino, "_next_block_timestamp", lambda: inicio + intervalo)
+            minado = await cliente.post("/blocks/mine")
+        assert minado.status_code == 200, minado.text
+        bloque = minado.json()["block"]
+        assert bloque["header"]["timestamp"] == inicio + intervalo
+        assert [tx["tx_id"] for tx in bloque["transactions"]] == [voto.tx_id]
+
+    async def comprobar(cliente, altura, promedio, tps, billetera=None):
+        respuesta = await cliente.get("/ai/analytics")
+        assert respuesta.status_code == 200, respuesta.text
+        informe = respuesta.json()
+        assert informe["chain_height"] == altura
+        assert informe["total_transactions"] == altura + 1
+        assert informe["avg_block_time_s"] == promedio
+        assert informe["throughput_tps"] == tps
+        assert informe["tx_type_distribution"]["GENESIS"]["count"] == 1
+        assert informe["top_senders"] == ([[billetera.address, altura]] if billetera else [])
+
+    monkeypatch.setattr(nodo.chain_analytics, "analyze", observar)
+    try:
+        async with (
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as cliente,
+            AsyncClient(transport=ASGITransport(app=otra_app), base_url="http://127.0.0.1") as otro,
+        ):
+            await comprobar(cliente, 0, 0.0, 0.0)
+            await minar(cliente, cadena, votante, 1, 1)
+            await comprobar(cliente, 1, 0.0, 0.0, votante)
+            await minar(cliente, cadena, votante, 2, 5)
+            await comprobar(cliente, 2, 4.0, 0.5, votante)
+            # El tercer timestamp retrocede sin violar la mediana de consenso.
+            await minar(cliente, cadena, votante, 3, 4)
+            await comprobar(cliente, 3, 1.5, 1.0, votante)
+
+            for altura, intervalo in enumerate((2, 4, 7, 12), start=1):
+                await minar(otro, otra_cadena, otro_votante, altura, intervalo)
+            reemplazo, motivo = cadena.replace_chain([bloque.to_dict() for bloque in otra_cadena.chain])
+            assert reemplazo, motivo
+            await comprobar(cliente, 4, 3.333, 0.4, otro_votante)
+
+        assert cortes_por_consulta == [[], [], [], [], []]
+    finally:
+        cadena.close()
+        otra_cadena.close()
