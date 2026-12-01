@@ -97,6 +97,8 @@ Flujos de trabajo y orden de dependencias:
   *Listo cuando:* emitir → minar → reiniciar → verificar da VÁLIDA en ambos nodos; tras revocar, REVOCADA.
   - [x] La página pública y el verificador del diploma admiten vencimientos ISO 8601 con zona
     horaria. Los diplomas con fecha sin zona se siguen evaluando en hora local del nodo.
+  - [x] La billetera muestra los diplomas vencidos como `EXPIRED` y conserva su descarga firmada.
+    Si se confirma una revocación, muestra `REVOKED` aunque el diploma ya haya vencido.
 - [x] **P0-7 Configuración de despliegue.** `setup_rpi.sh` usa `--workers 2` (dos cadenas en dos
   procesos, ambos en el puerto 8001); `.env` no se carga; `DATA_DIR`, `MINING_DIFFICULTY`,
   `LOG_LEVEL` se ignoran. Un worker por nodo, `load_dotenv`, cablear las variables, agregar

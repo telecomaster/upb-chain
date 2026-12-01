@@ -119,8 +119,11 @@ async def test_verificar_vencimiento_diploma(client, tmp_path, monkeypatch, caps
     cid = emision.json()["credential_id"]
     await _minar_api(client)
 
-    descarga = await client.get(f"/credentials/{cid}/diploma")
+    ruta_diploma = f"/credentials/{cid}/diploma"
+    descarga = await client.get(ruta_diploma)
     assert descarga.status_code == 200, descarga.text
+    assert "attachment" in descarga.headers["content-disposition"]
+    assert {"student_name", "grade", "salts", "private_record"}.isdisjoint(descarga.json()["payload"])
     assert descarga.json()["payload"]["expiry_date"] == fecha
     archivo = tmp_path / "diploma.json"
     archivo.write_bytes(descarga.content)
@@ -150,3 +153,22 @@ async def test_verificar_vencimiento_diploma(client, tmp_path, monkeypatch, caps
     assert codigo == (0 if estado == "CONFIRMED" else 1)
     salida = json.loads(capsys.readouterr().out)
     assert salida["firma"] == "VERIFICADA" and salida["estado"] == estado
+
+    async def estado_billetera():
+        respuesta = await client.get(f"/credentials/student/{estudiante.address}")
+        assert respuesta.status_code == 200, respuesta.text
+        credencial, = respuesta.json()["credentials"]
+        assert credencial["credential_id"] == cid
+        return credencial["status"]
+
+    assert await estado_billetera() == ("ACTIVE" if estado == "CONFIRMED" else "EXPIRED")
+
+    revocacion = await _revocar(client, emisor, cid)
+    assert revocacion.status_code == 200, revocacion.text
+    await _minar_api(client)
+    assert await estado_billetera() == "REVOKED"
+    otra_descarga = await client.get(ruta_diploma)
+    assert otra_descarga.status_code == 200 and otra_descarga.content == descarga.content
+    assert await asyncio.to_thread(main, args + ["--nodo", "http://nodo.test"]) == 1
+    salida = json.loads(capsys.readouterr().out)
+    assert salida["firma"] == "VERIFICADA" and salida["estado"] == "REVOKED"

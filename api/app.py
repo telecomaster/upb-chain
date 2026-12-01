@@ -68,7 +68,7 @@ from blockchain.consensus.termico import FrenoTermico
 from blockchain.consensus.pbft import PBFTConfigError, PBFTReplica, PBFTTransport, ReplicaSet
 from blockchain.core.block import GENESIS_HASH
 from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID
-from blockchain.contracts.credential import CredentialState, credential_id_of_tx
+from blockchain.contracts.credential import CredentialState, CredentialStatus, credential_id_of_tx
 from api.openbadge_issuer import build_openbadge_issuer_router
 from blockchain.contracts.openbadge_svg import ruta_svg
 from blockchain.contracts import vc_export
@@ -1991,8 +1991,13 @@ async def credential_history(credential_id: str, node: NodeState = Depends(get_n
 
 @router.get("/credentials/student/{address}")
 async def get_student_credentials(address: str, node: NodeState = Depends(get_node)):
-    credenciales = _credentials(node).get_student_credentials(address)
+    """Lista diplomas confirmados con su vigencia al momento de la consulta."""
+    estado = _credentials(node)
+    credenciales = estado.get_student_credentials(address)
     for cred in credenciales:
+        confirmada = estado.get(cred["credential_id"])
+        if confirmada and confirmada.status == CredentialStatus.ACTIVE and not confirmada.is_valid:
+            cred["status"] = CredentialStatus.EXPIRED
         cred["openbadge_available"] = ruta_svg(node.settings.data_dir, cred["tx_hash"]).is_file()
     return {"credentials": credenciales}
 
