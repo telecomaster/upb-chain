@@ -171,6 +171,8 @@ Flujos de trabajo y orden de dependencias:
     el cupo hasta terminar.
   - [x] **Memoria de analítica.** El informe libera las vistas de bloques al responder.
     Tras una reorganización, el siguiente informe refleja la rama canónica.
+  - [x] **Vista de bloques para analítica.** El informe toma la marca temporal y las transacciones
+    de cada bloque y conserva el registro de emisores de la misma rama.
   - [x] **Intervalos del detector de bloques.** La puntuación y las contribuciones del
     informe comparten un solo cálculo de media y desviación de la ventana.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer

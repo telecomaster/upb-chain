@@ -2282,8 +2282,16 @@ def _renderizar_analitica(node: NodeState) -> JSONResponse:
             blocks = list(node.blockchain.chain)
             credentials = _credentials(node)
         report = node.chain_analytics.analyze(
-            [block.to_dict() for block in blocks], issuers=credentials.issuers(),
-            local_verifications=node.counters.get("verificaciones_locales"))
+            [
+                {
+                    "header": {"timestamp": block.header.timestamp},
+                    "transactions": block.transactions,
+                }
+                for block in blocks
+            ],
+            issuers=credentials.issuers(),
+            local_verifications=node.counters.get("verificaciones_locales"),
+        )
         return JSONResponse(report.to_dict())
     finally:
         # El cupo se devuelve al terminar el trabajo, aunque el cliente ya se haya ido.
