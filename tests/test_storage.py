@@ -381,6 +381,35 @@ def test_script_de_exportacion_escribe_json(tmp_path, directorio):
         bc.close()
 
 
+@pytest.mark.parametrize("nombre, alias", [
+    ("chain.db", False), ("chain.db-wal", False), ("chain.db-shm", False),
+    ("chain.db-journal", False), ("chain.db", True),
+])
+def test_exportacion_rechaza_archivos_sqlite(tmp_path, nombre, alias):
+    directorio = tmp_path / "nodo"
+    bc = _nuevo(directorio)
+    try:
+        assert mine_and_add(bc, [_tx(Wallet.generate())])[0]
+        esperado = [b.to_dict() for b in bc.chain]
+    finally:
+        bc.close()
+    protegido = directorio / nombre
+    destino = directorio / ".." / "nodo" / nombre
+    if alias:
+        destino = tmp_path / "export.json"
+        destino.hardlink_to(protegido)
+    antes = protegido.read_bytes() if protegido.exists() else None
+    r = subprocess.run([sys.executable, str(RAIZ / "scripts" / "exportar_cadena.py"),
+                        str(directorio), "-o", str(destino)], capture_output=True, timeout=60)
+    assert r.returncode != 0 and b"SQLite" in r.stderr
+    assert (protegido.read_bytes() if protegido.exists() else None) == antes
+    reabierta = _nuevo(directorio, revalidate_on_start="full")
+    try:
+        assert [b.to_dict() for b in reabierta.chain] == esperado
+    finally:
+        reabierta.close()
+
+
 @pytest.mark.parametrize("salida_explicita", [False, True])
 def test_exportacion_a_ruta_unicode_con_salida_cp1252(tmp_path, monkeypatch, salida_explicita):
     directorio = tmp_path / "clase 学"

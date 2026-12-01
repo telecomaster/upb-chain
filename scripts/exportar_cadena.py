@@ -34,6 +34,23 @@ def exportar(data_dir: Path) -> list:
         store.close()
 
 
+def _es_archivo_sqlite(salida: Path, base: Path) -> bool:
+    """Reconoce la base y sus auxiliares incluso por enlaces físicos o simbólicos."""
+    destino = salida.resolve()
+    base = base.resolve()
+    for sufijo in ("", "-wal", "-shm", "-journal"):
+        protegido = base.with_name(base.name + sufijo).resolve()
+        if destino == protegido:
+            return True
+        try:
+            if destino.samefile(protegido):
+                return True
+        except FileNotFoundError:
+            # La salida o un auxiliar puede no existir todavía.
+            continue
+    return False
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Exporta chain.db a JSON (P2-4).")
     parser.add_argument("data_dir", nargs="?", help="directorio de datos del nodo")
@@ -44,6 +61,9 @@ def main(argv=None) -> None:
     else:
         from config import load_settings
         data_dir = Path(load_settings().data_dir)
+    salida = Path(args.salida) if args.salida else data_dir / "chain_export.json"
+    if args.salida != "-" and _es_archivo_sqlite(salida, data_dir / "chain.db"):
+        parser.error("el destino de exportación coincide con un archivo de SQLite")
     try:
         bloques = exportar(data_dir)
     except StorageError as e:
@@ -55,7 +75,6 @@ def main(argv=None) -> None:
         else:
             print(texto)
         return
-    salida = Path(args.salida) if args.salida else data_dir / "chain_export.json"
     with open(salida, "w", encoding="utf-8") as f:
         f.write(texto)
     # Una consola con alfabeto limitado puede representar parte de la ruta con escapes.

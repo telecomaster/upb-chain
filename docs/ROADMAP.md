@@ -63,6 +63,7 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     fijados para ARM64 con CPython 3.11. La [guía de despliegue](despliegue_rpi.md#5-instalar-y-arrancar-las-réplicas-setup_rpish-una-vez-por-réplica)
     documenta el comando de actualización y la regeneración del archivo.
 
+- [x] **Exportación segura (P2-4, #8).** La CLI rechaza la base de origen y sus auxiliares SQLite como destino, incluso al acceder mediante enlaces.
 - [x] **Ensayo de recuperación (P2-4).** Ejecutar `python scripts/ensayar_recuperacion.py` con el entorno virtual del proyecto. Migra una copia SQLite sintética con el esquema anterior de anclajes, recupera una foto de altura 2, avanza de 3 a 4 y restaura ambos puntos. Comprueba saldos, nonces, hashes de punta y certificados PBFT. La reversión recupera la base previa y el código actual verifica su historial completo.
 
 **Decisión operativa pendiente.** La universidad debe definir si acepta una pausa de confirmaciones durante la caída de una Pi. Con dos réplicas por equipo, esa caída deja dos votos y el quórum exige tres. Si se exige continuidad ante la pérdida de cualquier equipo, distribuir las cuatro réplicas en cuatro equipos independientes y verificar el servicio durante una caída controlada.
