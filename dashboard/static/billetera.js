@@ -112,6 +112,11 @@ function mostrarCuenta() {
   refrescar();
 }
 
+function capturarSesionDeFirma() {
+  const sesion = versionSesion;
+  return { firmante: llave, remitente: direccion, vigente: () => sesion === versionSesion };
+}
+
 async function obtener(ruta) {
   const r = await fetch(ruta);
   if (!r.ok) throw new Error(`${ruta}: HTTP ${r.status}`);
@@ -366,13 +371,11 @@ async function consultarTransferencia(id) {
 }
 
 $('btn-enviar').onclick = async () => {
-  const sesion = versionSesion;
-  const vigente = () => sesion === versionSesion;
+  const { firmante, remitente, vigente } = capturarSesionDeFirma();
   try {
-    if (!llave) throw new Error('Abre o crea una billetera primero.');
-    const firmante = llave;
+    if (!firmante) throw new Error('Abre o crea una billetera primero.');
     const borrador = Object.fromEntries(Object.keys(BORRADOR_INICIAL).map((id) => [id, $(id).value]));
-    const cuenta = await obtener(`/accounts/${direccion}`);
+    const cuenta = await obtener(`/accounts/${remitente}`);
     if (!vigente()) return;
     const entero = (id) => {
       const n = Number(borrador[id]);
@@ -424,21 +427,31 @@ if (eventoId && eventoLlave) {
       `quedan ${c.claims_left} de ${c.max_claims} · vence en el bloque ${c.expires_height} (${c.status}).`;
   }).catch(() => { $('evento-info').textContent = 'No se encontró el código (¿aún sin confirmar?).'; });
 }
-$('btn-reclamar').onclick = () => protegido(async () => {
-  if (!eventoId || !eventoLlave) throw new Error('Abre el enlace del QR del evento.');
-  if (!llave) throw new Error('Abre o crea tu billetera primero (el reclamo se firma con tu dirección).');
-  const cuenta = await obtener(`/accounts/${direccion}`);
-  const c = await obtener('/tokens/event-codes/' + encodeURIComponent(eventoId));
-  const claimSig = await signEventClaim(normalizePrivateKey(eventoLlave), c.genesis_hash, eventoId, direccion);
-  const tx = await buildSignedTx(llave, { ...kinds.eventClaim(eventoId, claimSig), nonce: cuenta.next_nonce });
-  const r = await fetch('/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(tx) });
-  const cuerpo = await r.json().catch(() => ({}));
-  $('resultado').textContent = JSON.stringify(cuerpo, null, 2);
-  if (!r.ok) throw new Error(cuerpo.detail || `Error HTTP ${r.status}`);
-  estado('Reclamo enviado: ' + cuerpo.tx_id);
-  refrescar();
-});
+$('btn-reclamar').onclick = async () => {
+  const { firmante, remitente, vigente } = capturarSesionDeFirma();
+  try {
+    if (!eventoId || !eventoLlave) throw new Error('Abre el enlace del QR del evento.');
+    if (!firmante) throw new Error('Abre o crea tu billetera primero (el reclamo se firma con tu dirección).');
+    const cuenta = await obtener(`/accounts/${remitente}`);
+    if (!vigente()) return;
+    const c = await obtener('/tokens/event-codes/' + encodeURIComponent(eventoId));
+    if (!vigente()) return;
+    const claimSig = await signEventClaim(normalizePrivateKey(eventoLlave), c.genesis_hash, eventoId, remitente);
+    if (!vigente()) return;
+    const tx = await buildSignedTx(firmante, { ...kinds.eventClaim(eventoId, claimSig), nonce: cuenta.next_nonce });
+    if (!vigente()) return;
+    const r = await fetch('/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tx) });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (!vigente()) return;
+    $('resultado').textContent = JSON.stringify(cuerpo, null, 2);
+    if (!r.ok) throw new Error(cuerpo.detail || `Error HTTP ${r.status}`);
+    estado('Reclamo enviado: ' + cuerpo.tx_id);
+    refrescar();
+  } catch (e) {
+    if (vigente()) estado(e.message || String(e), true);
+  }
+};
 
 // ── Panel del emisor (P1-12): código de evento firmado en el navegador ───────────
 let sondeoEvento = null;
