@@ -110,6 +110,9 @@ Flujos de trabajo y orden de dependencias:
     pasados 10 MB) se reemplazó por `GET_HASHES` (punto de bifurcación) + `GET_BLOCKS` (lotes
     acotados por cantidad y bytes) y una sola `replace_chain`; marcos inválidos en una línea sin
     traza; se eliminó `GET /network/sync`.
+  - [x] **Checkpoint en la puesta al día.** La descarga trunca el WAL al añadir más de 50
+    bloques. Una interrupción conserva los bloques ya confirmados y el umbral se aplica a
+    ese avance. Las puestas cortas usan el mantenimiento automático de SQLite.
 - [x] **P0-6 Credenciales derivadas de la cadena.** El estado del contrato = reproducción de TXs
   `CREDENTIAL_ISSUE`/`REVOKE` confirmadas (al iniciar y en cada bloque). Verificación devuelve
   `PENDING`/`CONFIRMED` con bloque y confirmaciones; endpoint de revocación firmado; registro de

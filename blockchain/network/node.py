@@ -1096,11 +1096,13 @@ class P2PNode:
         return self._fin_catch_up(peer_address, added)
 
     def _fin_catch_up(self, peer_address: str, added: int) -> bool:
-        if added:
+        if added > 50:
+            # Las puestas al día pequeñas quedan a cargo del autocheckpoint de SQLite.
             try:
-                self.blockchain.store.checkpoint()     # acota el WAL tras una descarga grande
+                self.blockchain.store.checkpoint()
             except Exception:
                 logger.debug("checkpoint del WAL falló", exc_info=True)
+        if added:
             logger.info(f"Sincronizado con {peer_address}: altura {self.blockchain.height} "
                         f"({added} bloque(s) agregados por lotes)")
         return added > 0
