@@ -255,11 +255,15 @@ async def _prueba(http, replica, tx_id):
 
 
 async def _consultar_replicas(consulta, replicas):
+    fallo = None
     try:
         async with asyncio.TaskGroup() as grupo:
             tareas = [grupo.create_task(consulta(replica)) for replica in replicas]
     except* BenchmarkError as errores:
-        raise errores.exceptions[0] from None
+        fallo = errores.exceptions[0]
+    # Python 3.11.2 vuelve a agrupar el error si se lanza dentro de except*.
+    if fallo is not None:
+        raise fallo
     return [tarea.result() for tarea in tareas]
 
 
