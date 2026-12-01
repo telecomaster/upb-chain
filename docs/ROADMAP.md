@@ -263,6 +263,8 @@ Flujos de trabajo y orden de dependencias:
   firmada sin nota. El empleador comprueba la firma fuera del dashboard y consulta por separado
   el estado vigente. Pruebas de manipulación, desconexión y revocación en
   `tests/test_diploma_portatil.py`. [Guía de uso](credenciales_vc.md).
+  - [x] La CLI consulta la vigencia del diploma en el sitio que abre el QR. El proxy devuelve
+    la proyección pública de verificación, con el ID de la transacción de emisión.
 - [x] **Exportación firmada Open Badges 3.0 (P2-3).** La CLI del emisor firma con PyJWT y RS256.
   Una muestra sin nota pasó el verificador público de 1EdTech; la muestra alterada falló por firma.
   Sigue pendiente la certificación del producto. [Resultados y archivos](credenciales_vc.md).

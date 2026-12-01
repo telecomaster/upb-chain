@@ -23,13 +23,14 @@ y ejecuta desde la raíz del proyecto:
 
 ```powershell
 venv\Scripts\python.exe -m scripts.verificar_diploma diploma.json --emisor DIRECCION_DEL_EMISOR
-venv\Scripts\python.exe -m scripts.verificar_diploma diploma.json --emisor DIRECCION_DEL_EMISOR --nodo URL_DEL_NODO_DE_CONFIANZA
+venv\Scripts\python.exe -m scripts.verificar_diploma diploma.json --emisor DIRECCION_DEL_EMISOR --nodo ORIGEN_DE_VERIFICACION
 ```
 
 La primera orden comprueba localmente la firma, el contenido y la correspondencia con el
-emisor esperado. La segunda consulta además el ID de la credencial en el nodo elegido y
-contrasta la transacción de emisión. El estado de cadena depende de ese nodo. Un archivo
-auténtico puede seguir circulando después de una revocación. El código de salida es 0 para
+emisor esperado. En la segunda, usa la URL base del sitio de confianza que abre el QR o la
+de un nodo de confianza. La CLI consulta el estado en el origen elegido y contrasta la
+transacción de emisión. Un archivo auténtico puede seguir circulando después de una
+revocación. El código de salida es 0 para
 firma verificada y estado confirmado, 3 para firma verificada con estado desconocido y 1
 para rechazo o estado no vigente. El archivo por sí solo identifica al estudiante por su
 dirección de billetera.
