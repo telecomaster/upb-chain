@@ -301,6 +301,9 @@ Flujos de trabajo y orden de dependencias:
   `docs/contratos.md`). La altura, los cupos y la vigencia del QR reflejan la misma vista confirmada.
   Mientras la consulta espera esa vista, la ruta de salud sigue disponible (#28).
   El premio automático al emitir credencial se hizo en P2-12.
+  - [x] **Reclamo QR al cambiar de cuenta (#40).** Cambiar de billetera u olvidar la llave
+    cancela los reclamos que todavía no se enviaron. Las respuestas de reclamos ya enviados
+    pertenecen a la sesión que los inició.
   - [x] **Consulta de una transferencia por ID (#18).** `GET /transactions/{id}/status` distingue
     un ID desconocido (404), una transferencia pendiente y una confirmada con altura y enlace a la prueba Merkle.
     Tras enviar una transferencia, la billetera permite consultar el recibo desde el aviso del envío.
