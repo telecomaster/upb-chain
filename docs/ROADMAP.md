@@ -132,6 +132,8 @@ Flujos de trabajo y orden de dependencias:
   *Listo cuando:* emitir → minar → reiniciar → verificar da VÁLIDA en ambos nodos; tras revocar, REVOCADA.
   - [x] La primera consulta HTTP del historial tras reiniciar conserva la emisión de la instantánea
     y la revocación del bloque siguiente, con los mismos eventos y alturas en modos `fast` y `full`.
+  - [x] El verificador y el historial muestran la revocación pendiente de un diploma vencido.
+    Tras confirmar la revocación y reiniciar el nodo, el veredicto es `REVOKED` (#27).
   - [x] La página pública y el verificador del diploma admiten vencimientos ISO 8601 con zona
     horaria. Los diplomas con fecha sin zona se siguen evaluando en hora local del nodo.
   - [x] La billetera muestra los diplomas vencidos como `EXPIRED` y conserva su descarga firmada.

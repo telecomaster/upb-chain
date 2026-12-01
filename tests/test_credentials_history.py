@@ -46,6 +46,44 @@ async def test_emisor_e_historial_emitir_minar_revocar_minar(client):
 
 
 @pytest.mark.asyncio
+async def test_verificador_e_historial_de_revocacion_de_un_diploma_vencido(client, nodo):
+    emisor, estudiante = Wallet.generate(), Wallet.generate()
+    await _registrar(client, emisor)
+    datos = _datos(issue_date="2000-01-01", expiry_date="2001-01-01")
+    emision = await _emitir(client, emisor, estudiante, datos)
+    assert emision.status_code == 200
+    cid = emision.json()["credential_id"]
+    await _minar_api(client)
+    publica = f"/public/credentials/verify/{cid}"
+    ficha = f"/verify/{cid}"
+    historial = f"/credentials/{cid}/history"
+
+    async def comprobar(estado, rotulo, eventos, pendiente=False):
+        proyeccion = (await client.get(publica)).json()
+        pagina = (await client.get(ficha)).text
+        historia = (await client.get(historial)).json()
+        assert proyeccion["status"] == estado and proyeccion["valid"] is False
+        assert rotulo in pagina
+        assert (proyeccion["pending_revocation"], "Revocación pendiente" in pagina,
+                [e["event"] for e in historia["events"]]) == (pendiente, pendiente, eventos)
+        return historia
+
+    await comprobar("EXPIRED", "EXPIRADA", ["ISSUED"])
+    assert (await _revocar(client, emisor, cid)).status_code == 200
+    for reabrir in (False, True):
+        if reabrir:
+            nodo.fastapi.state.node.blockchain.close()
+            nodo.reiniciar()
+        await comprobar("EXPIRED", "EXPIRADA", ["ISSUED", "REVOKE_PENDING"], pendiente=True)
+
+    altura = await _minar_api(client)
+    nodo.fastapi.state.node.blockchain.close()
+    nodo.reiniciar()
+    historia = await comprobar("REVOKED", "REVOCADA", ["ISSUED", "REVOKED"])
+    assert historia["revocation_block"] == altura
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("modo", "reproducidos"), [("fast", 1), ("full", 3)])
 async def test_primera_lectura_del_historial_tras_revocacion(tmp_path, modo, reproducidos):
     autoridad, emisor = Wallet.generate(), Wallet.generate()
