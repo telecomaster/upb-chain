@@ -281,6 +281,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Reutilización del árbol Merkle.** Las consultas de prueba de una transacción y del
     anclaje de una credencial reutilizan los niveles del último bloque consultado por el nodo.
     La prueba usa el bloque canónico consultado, incluso tras una reorganización.
+  - [x] **Consulta de prueba por transacción.** La búsqueda en SQLite corre fuera del ciclo
+    de la API, que sigue atendiendo la ruta de salud mientras espera el índice.
 - [x] **P2-3** Credenciales como W3C Verifiable Credentials / Open Badges 3.0 con `did:web` para la UPB. Alineado con (no certificado ni validado contra esquemas oficiales); VC sin `proof` propio, ancla en cadena como evidencia; ver `docs/credenciales_vc.md`.
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
   - [x] **Paginación del explorador.** La consulta descendente selecciona solo la página

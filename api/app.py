@@ -1101,7 +1101,7 @@ async def get_tx_proof(tx_id: str, node: NodeState = Depends(get_node)):
 
     El índice de chain.db (P2-4) da el bloque y la posición sin recorrer la cadena.
     """
-    found = node.blockchain.locate_transaction(tx_id)
+    found = await asyncio.to_thread(node.blockchain.locate_transaction, tx_id)
     if found is not None:
         return node.prueba_inclusion(tx_id, *found)
     if any(t.tx_id == tx_id for t in node.blockchain.mempool):
