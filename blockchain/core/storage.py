@@ -196,6 +196,9 @@ class ChainStore:
             if hasattr(self, "_conn"):
                 self._conn.close()
             raise _damaged(self.path, e) from e
+        except StorageError:
+            self._conn.close()
+            raise
 
     def _open(self, readonly: bool) -> None:
         conn = self._conn
@@ -204,20 +207,35 @@ class ChainStore:
             raise sqlite3.DatabaseError(f"quick_check: {check}")
         if readonly:
             return
+        meta = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                            "AND name='meta' COLLATE NOCASE").fetchone()
+        row = None
+        if meta:
+            row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+            if row is not None:
+                try:
+                    version = int(row[0]) if isinstance(row[0], (str, bytes)) else row[0]
+                except (TypeError, ValueError):
+                    version = None
+                if version != SCHEMA_VERSION:
+                    raise StorageError(f"{self.path}: versión de esquema {row[0]} desconocida "
+                                       f"(este código usa {SCHEMA_VERSION})")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute(f"PRAGMA journal_size_limit={WAL_SIZE_LIMIT}")   # el -wal no queda enorme
         conn.executescript(_SCHEMA)
-        # anchors creada por una versión anterior (sin la columna de intentos).
-        if "attempts" not in [r[1] for r in conn.execute("PRAGMA table_info(anchors)")]:
-            conn.execute("ALTER TABLE anchors ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
-        row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if row is None:
-            conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', ?)",
+
+        def falta_columna_intentos() -> bool:
+            return all(r[1] != "attempts" for r in conn.execute("PRAGMA table_info(anchors)"))
+
+        if row is not None and not falta_columna_intentos():
+            return
+        # Dos aperturas compatibles pueden coincidir al completar el esquema anterior.
+        with self._transaction():
+            if falta_columna_intentos():
+                conn.execute("ALTER TABLE anchors ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
                          (str(SCHEMA_VERSION),))
-        elif int(row[0]) != SCHEMA_VERSION:
-            raise StorageError(f"{self.path}: versión de esquema {row[0]} desconocida "
-                               f"(este código usa {SCHEMA_VERSION})")
 
     def checkpoint(self) -> None:
         """Vuelca el WAL a chain.db y lo trunca (tras reorganizaciones o sincronizaciones grandes)."""

@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,37 @@ def test_genesis_y_bloques_van_a_chain_db_sin_chain_json(tmp_path):
     assert mine_and_add(bc, [_tx(Wallet.generate())])[0]
     assert _hashes_en_disco(tmp_path / "s") == [b.hash for b in bc.chain]
     assert _nuevo(tmp_path / "s").height == 1
+
+
+@pytest.mark.parametrize("version", ["99", 1.5])
+def test_esquema_futuro_se_rechaza_sin_modificar_la_base(tmp_path, version):
+    base = tmp_path / "chain.db"
+    with closing(sqlite3.connect(base)) as db:
+        db.executescript("""
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value);
+            CREATE TABLE registros_futuros(dato TEXT);
+            INSERT INTO registros_futuros VALUES ('registro de prueba');
+        """)
+        db.execute("INSERT INTO meta VALUES ('schema_version', ?)", (version,))
+        db.commit()
+    original = base.read_bytes()
+    with pytest.raises(StorageError, match="versión de esquema") as fallo:
+        _nuevo(tmp_path)
+    # Conservamos el traceback mientras el operador aparta la base para recuperarla.
+    copia = base.rename(tmp_path / "recuperada.db")
+    assert fallo.value is not None
+    assert copia.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [copia]
+
+
+def test_esquema_actual_permite_abrir_durante_una_escritura(tmp_path):
+    base = tmp_path / "chain.db"
+    with closing(ChainStore(base)) as inicial:
+        assert inicial.tip_height() is None
+    with closing(sqlite3.connect(base)) as escritor:
+        escritor.execute("BEGIN IMMEDIATE")
+        with closing(ChainStore(base)) as otro:
+            assert otro.tip_height() is None
 
 
 def test_fallo_a_mitad_del_append_no_deja_nada(tmp_path, monkeypatch):

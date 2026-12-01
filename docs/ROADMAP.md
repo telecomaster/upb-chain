@@ -65,6 +65,7 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 
 - [x] **Exportación segura (P2-4, #8).** La CLI rechaza la base de origen y sus auxiliares SQLite como destino, incluso al acceder mediante enlaces.
 - [x] **Originales migrados (P2-4, #10).** La exportación conserva los archivos JSON que la migración archivó, incluidos el respaldo y las copias numeradas, incluso si el destino es un enlace a uno de ellos.
+- [x] **Compatibilidad de esquema (P2-4, #12).** Si el nodo encuentra una versión de esquema SQLite desconocida, libera la base y conserva su catálogo, sus registros y el modo del diario.
 - [x] **Ensayo de recuperación (P2-4).** Ejecutar `python scripts/ensayar_recuperacion.py` con el entorno virtual del proyecto. Migra una copia SQLite sintética con el esquema anterior de anclajes, recupera una foto de altura 2, avanza de 3 a 4 y restaura ambos puntos. Comprueba saldos, nonces, hashes de punta y certificados PBFT. La reversión recupera la base previa y el código actual verifica su historial completo.
 
 **Decisión operativa pendiente.** La universidad debe definir si acepta una pausa de confirmaciones durante la caída de una Pi. Con dos réplicas por equipo, esa caída deja dos votos y el quórum exige tres. Si se exige continuidad ante la pérdida de cualquier equipo, distribuir las cuatro réplicas en cuatro equipos independientes y verificar el servicio durante una caída controlada.
