@@ -180,6 +180,8 @@ Flujos de trabajo y orden de dependencias:
     de cada bloque y conserva el registro de emisores de la misma rama.
   - [x] **Intervalos del detector de bloques.** La puntuación y las contribuciones del
     informe comparten un solo cálculo de media y desviación de la ventana.
+  - [x] **Coherencia de la consulta federada.** `GET /ai/federated` calcula la referencia
+    con los mismos resúmenes que devuelve y agrega sus muestras fuera del bloqueo.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer
   `hardening.py` y `eclipse.py` en `/security/*` o eliminarlos.
 - [x] **P1-8 Almacenamiento a prueba de cortes.** Escritura atómica de `chain.json` (temporal +

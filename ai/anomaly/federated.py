@@ -136,7 +136,8 @@ class FederadoIA:
         if not origen or origen == self.node_id:
             return False
         if validar_resumen(resumen, self._tm_hash, self._mv):
-            self.rechazos += 1
+            with self._lock:
+                self.rechazos += 1
             return False
         with self._lock:
             if origen not in self._peers and len(self._peers) >= MAX_PARES:
@@ -207,7 +208,8 @@ class FederadoIA:
             flag = self.armar_flag(origen, data["tx_id"], data["sender"], data["score"], data["z"],
                                    [t for t in top if isinstance(t, str)])
         except (KeyError, ValueError, TypeError):
-            self.rechazos += 1
+            with self._lock:
+                self.rechazos += 1
             return []
         ahora = self._reloj()
         with self._lock:
@@ -226,9 +228,12 @@ class FederadoIA:
     def estado(self) -> dict:
         with self._lock:
             recientes = list(self.recientes)
-            pares = {k: {x: v[x] for x in ("n", "mediana", "mad", "recibido")} for k, v in self._peers.items()}
+            resumenes_pares = self._peers.copy()
             local = self._local
             alertas = len(self._alertadas)
+            rechazos = self.rechazos
+        pares = {k: {x: v[x] for x in ("n", "mediana", "mad", "recibido")}
+                 for k, v in resumenes_pares.items()}
         return {"k": self.k, "ventana": self.ventana, "local": local, "pares": pares,
-                "referencia": self.referencia(), "banderas_recientes": recientes,
-                "alertas_disparadas": alertas, "rechazos": self.rechazos, "z_umbral": Z_UMBRAL}
+                "referencia": agregar([local, *resumenes_pares.values()]), "banderas_recientes": recientes,
+                "alertas_disparadas": alertas, "rechazos": rechazos, "z_umbral": Z_UMBRAL}
