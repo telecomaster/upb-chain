@@ -7,6 +7,7 @@ import logging
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from itertools import islice, pairwise
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -90,13 +91,12 @@ class ChainAnalytics:
         return round(total_tx / elapsed, 6)
 
     def _daily_counts(self, chain: List[dict]) -> Dict[str, int]:
-        daily: Dict[str, int] = defaultdict(int)
+        daily: Dict[date, int] = defaultdict(int)
         for block in chain:
             ts = block.get("header", {}).get("timestamp", 0)
-            from datetime import datetime
-            day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+            day = datetime.fromtimestamp(ts).date()
             daily[day] += len(block.get("transactions", []))
-        return dict(sorted(daily.items()))
+        return dict(sorted((day.strftime("%Y-%m-%d"), count) for day, count in daily.items()))
 
     def _summarize_transactions(self, report: ChainReport, chain: List[dict],
                                 issuers: Dict[str, str], local_verifications: Optional[int]) -> None:

@@ -186,6 +186,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Memoria del tiempo de bloque y TPS.** El informe calcula estas métricas sin copiar
     la lista de bloques ni guardar las diferencias entre marcas temporales. Conserva el
     orden de los intervalos, la exclusión del génesis y el redondeo previo.
+  - [x] **Conteos diarios de analítica.** El informe formatea la fecha local una vez por día
+    y conserva el orden de las claves y los conteos cuando las marcas retroceden.
   - [x] **Concurrencia de analítica.** `GET /ai/analytics` admite un informe activo por nodo y
     responde 503 con `Retry-After: 1` mientras está ocupado. El informe se arma fuera del ciclo de
     la API con una vista coherente de bloques y emisores. La regresión comprueba que `/health`
