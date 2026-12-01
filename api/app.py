@@ -1865,8 +1865,7 @@ async def verify_credential(credential_id: str, node: NodeState = Depends(get_no
     """Estado de la credencial: PENDING, CONFIRMED (con bloque y confirmaciones),
     REVOKED, EXPIRED o NOT_FOUND. ``valid`` es true solo si está CONFIRMED."""
     node.counters.inc("verificaciones_locales")
-    return _credentials(node).credential_status(credential_id, node.blockchain.height,
-                                            pending=node.blockchain.pending_dicts())
+    return await asyncio.to_thread(_estado_verificacion, node, credential_id)
 
 
 # ── Verificación pública por QR (P1-3) ────────────────────────────────────────
@@ -1877,16 +1876,21 @@ def _estado_publico(node: NodeState, credential_id: str) -> dict:
                                             pending=node.blockchain.pending_dicts())
 
 
-def _proyeccion_verificacion_publica(node: NodeState, credential_id: str) -> dict:
-    """Proyecta el estado desde una vista coherente de la cadena y el mempool."""
+def _estado_verificacion(node: NodeState, credential_id: str) -> dict:
+    """Calcula el estado desde una vista coherente de la cadena y el mempool."""
     cadena = node.blockchain
     with cadena._lock:
         credenciales = _credentials(node)
         altura = cadena.height
         pendientes = tuple(cadena.mempool)
-    estado = credenciales.credential_status(
+    return credenciales.credential_status(
         credential_id, altura, pending=(tx.to_dict() for tx in pendientes),
     )
+
+
+def _proyeccion_verificacion_publica(node: NodeState, credential_id: str) -> dict:
+    """Limita el estado a los campos del verificador externo."""
+    estado = _estado_verificacion(node, credential_id)
     return {
         "status": estado["status"],
         "valid": estado["valid"],

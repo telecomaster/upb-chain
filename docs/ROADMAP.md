@@ -179,6 +179,8 @@ Flujos de trabajo y orden de dependencias:
     de la prueba Merkle realizada en el navegador.
   - [x] La consulta pública JSON mantiene disponible la API mientras espera el candado de la
     cadena. El veredicto y el aviso de revocación pendiente reflejan la misma vista.
+  - [x] La consulta JSON completa comparte esa vista y espera el candado fuera del ciclo de la
+    API. El estado, el ID de emisión y las confirmaciones corresponden a la misma lectura.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
   - [x] El listado del emisor agrupa las emisiones y revocaciones pendientes por credencial
