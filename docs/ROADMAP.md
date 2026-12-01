@@ -259,6 +259,10 @@ Flujos de trabajo y orden de dependencias:
     el resumen de un ajuste nuevo después de los envíos anteriores.
   - [x] **Intervalos del detector de bloques.** La puntuación y las contribuciones del
     informe comparten un solo cálculo de media y desviación de la ventana.
+  - [x] **Anomalía en el detalle del bloque.** La lectura usa la ventana de su rama hasta
+    el bloque consultado. Confirmar bloques posteriores no cambia el informe y la lectura
+    no registra observaciones ni genera alertas. Al reiniciar o reorganizar, el detector
+    recupera su ventana sin volver a evaluar los bloques usados para restaurarla (#34).
   - [x] **Coherencia de la consulta federada.** `GET /ai/federated` calcula la referencia
     con los mismos resúmenes que devuelve y agrega sus muestras fuera del bloqueo.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer

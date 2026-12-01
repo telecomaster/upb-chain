@@ -387,7 +387,16 @@ class NodeState:
             "tx_count": len(block.get("transactions", [])),
             "pending": len(self.blockchain.mempool)})
 
-    _VENTANA_BLOQUE_S = 600.0   # bloques más viejos no alimentan el detector
+    _VENTANA_BLOQUE_S = 600.0   # los bloques más viejos alimentan la ventana sin alertar
+
+    def _restaurar_ventana_bloques(self, hasta: int) -> None:
+        detector = self.block_anomaly_detector
+        cadena = self.blockchain.chain
+        inicio = max(1, hasta + 1 - detector.window)
+        bloques = cadena[inicio:hasta + 1]
+        detector.restore_window([(b.header.timestamp, len(b.transactions)) for b in bloques])
+        self._bloques_vistos.clear()
+        self._bloques_vistos.extend(b.hash for b in bloques)
 
     def _observar_bloque(self, block: dict) -> None:
         """Alimenta el detector de bloques una sola vez por bloque y alerta si es anómalo."""
@@ -416,9 +425,8 @@ class NodeState:
         """Reorganización -> alerta (profundidad = bloques propios descartados) y bloques nuevos."""
         if dropped:    # una puesta al día (nada descartado) no es una reorganización
             self.security_monitor.on_chain_reorg(len(dropped))
-        # La ventana del detector mezclaría la rama descartada: se vacía y se realimenta.
-        self.block_anomaly_detector.reset()
-        self._bloques_vistos.clear()
+        # Recupera el prefijo conservado antes de evaluar los bloques adoptados.
+        self._restaurar_ventana_bloques(fork_height)
         self.events.publish("reorg", {"fork_height": fork_height, "dropped": len(dropped),
                                       "added": len(added)})
         for block in added:
@@ -499,6 +507,7 @@ def build_node(settings: Settings, authority_address: Optional[str] = None) -> N
         events=events,
         replica_set=replica_set,
     )
+    node._restaurar_ventana_bloques(blockchain.height)
     if settings.anchor_interval > 0:
         resp = lambda index: True   # noqa: E731
         if settings.anchor_role == "never":
@@ -934,13 +943,23 @@ async def get_block_by_hash(block_hash: str, node: NodeState = Depends(get_node)
     return block.to_dict()
 
 
+def _detalle_bloque(node: NodeState, index: int) -> JSONResponse:
+    # Los bloques confirmados conservan su posición. Una reorganización publica
+    # otra lista, así que el bloque y sus predecesores se leen de la misma rama.
+    cadena = node.blockchain.chain
+    if index < 0 or index >= len(cadena):
+        raise HTTPException(404, "Bloque no encontrado")
+    detector = node.block_anomaly_detector
+    inicio = max(1, index + 1 - detector.window)  # El génesis no alimenta el detector.
+    marcas = [bloque.header.timestamp for bloque in cadena[inicio:index + 1]]
+    bloque = cadena[index].to_dict()
+    informe = detector.evaluate_historical_block(bloque, marcas)
+    return JSONResponse({**bloque, "anomaly": informe.to_dict()})
+
+
 @router.get("/blocks/{index}")
 async def get_block(index: int, node: NodeState = Depends(get_node)):
-    if index < 0 or index >= len(node.blockchain.chain):
-        raise HTTPException(404, "Bloque no encontrado")
-    block = node.blockchain.chain[index]
-    report = node.block_anomaly_detector.peek_block(block.to_dict())   # lectura pura: no muta el detector
-    return {**block.to_dict(), "anomaly": report.to_dict()}
+    return await asyncio.to_thread(_detalle_bloque, node, index)
 
 
 def _progress_publisher(node: NodeState, difficulty: int, max_per_s: float = 2.0):
