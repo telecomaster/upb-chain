@@ -120,6 +120,8 @@ Flujos de trabajo y orden de dependencias:
   `POST /tokens/transfer`; `POST /transactions` acepta `nonce` (obligatorio si firma el cliente).
   Cadenas guardadas con TXs anteriores a P0-9 ya no validan (el `tx_id` incluye `nonce`): borrar
   `data/chain`.
+  - [x] La consulta de cuenta y el cálculo del próximo nonce recorren los pendientes en su orden
+    original y usan solo los remitentes y nonces necesarios para la cuenta consultada.
 
 ## P1 — Funcionalidad prevista que no funciona
 

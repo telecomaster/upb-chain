@@ -67,7 +67,7 @@ import sqlite3
 import time
 from pathlib import Path
 from threading import Lock
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from blockchain.contracts import default_contracts
 from blockchain.contracts.accounts import AccountContract, Accounts
@@ -696,17 +696,23 @@ class Blockchain:
         keep = {d["tx_id"] for d in self.contracts.filter_valid(dicts, timestamp)}
         return [t for t in txs if t.tx_id in keep]
 
+    def _pending_nonce_fields(self, address: str) -> Iterator[dict]:
+        """Proyecta en orden los campos del nonce pendiente. Se consume bajo ``_lock``."""
+        for tx in self.mempool:
+            if tx.sender == address:
+                yield {"sender": tx.sender, "nonce": tx.nonce}
+
     def next_nonce(self, address: str) -> int:
         """Nonce que debe firmar la próxima TX de ``address`` (confirmadas + mempool, P0-9)."""
         with self._lock:
             return AccountContract.next_nonce(self.accounts, address,
-                                              [t.to_dict() for t in self.mempool])
+                                              self._pending_nonce_fields(address))
 
     def account_info(self, address: str) -> dict:
         """Saldo, nonce confirmado y próximo nonce de ``address`` (P0-9)."""
         with self._lock:
             return self.contracts.contract("accounts").account_info(
-                self.accounts, address, self.height, [t.to_dict() for t in self.mempool])
+                self.accounts, address, self.height, self._pending_nonce_fields(address))
 
     def create_candidate_block(self, transactions: Optional[List[Transaction]] = None) -> Block:
         # Del mempool solo se toman TXs válidas para los contratos (P0-9, P1-13):
