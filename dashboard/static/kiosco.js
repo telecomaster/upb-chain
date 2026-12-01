@@ -6,7 +6,7 @@
 import { secp, sha256 as sha256Bytes } from './vendor/noble-secp256k1.bundle.js';
 import { txId, signingMessage, addressFromPublicKey, canonical, fromHex } from './wallet-core.js';
 
-import { merkleRootFromLeaves, sha256Texto, valorCanonico, verifyField, verifyProof } from './compromiso.js';
+import { merkleRootFromLeaves, parsearDivulgacion, sha256Texto, valorCanonico, verifyField, verifyProof } from './compromiso.js';
 export { fieldLeaf, merkleRootFromLeaves, sha256Hex, valorCanonico, verifyField, verifyProof } from './compromiso.js';
 
 const enc = new TextEncoder();
@@ -316,13 +316,13 @@ async function cargarDivulgacion(selector) {
   try {
     const texto = await archivo.text();
     if (version !== versionDivulgacion) return;
-    const paquete = JSON.parse(texto);
+    const paquete = parsearDivulgacion(texto);
     if (paquete.fields_root !== raiz) { salida.textContent = 'El paquete no corresponde a esta credencial.'; return; }
     for (const it of paquete.revealed || []) {
       const ok = await verifyField(raiz, it);
       if (version !== versionDivulgacion) return;
       const li = document.createElement('li');
-      li.textContent = (ok ? '✔ ' : '✘ ') + it.name + ': ' + JSON.stringify(it.value);
+      li.textContent = (ok ? '✔ ' : '✘ ') + it.name + ': ' + valorCanonico(it.value);
       li.className = ok ? 'ok' : 'mal';
       salida.append(li);
     }

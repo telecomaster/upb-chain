@@ -1,4 +1,4 @@
-import { arbolMerkle, fieldLeaf } from './compromiso.js';
+import { arbolMerkle, fieldLeaf, parsearDivulgacion, valorCanonico } from './compromiso.js';
 
 const hex32 = /^[0-9a-f]{32}$/;
 const hex64 = /^[0-9a-f]{64}$/;
@@ -79,7 +79,7 @@ export function iniciarDivulgacion($) {
     estado.textContent = 'Comprobando el registro privado…';
     let registro;
     try {
-      registro = JSON.parse(await seleccionado.text());
+      registro = parsearDivulgacion(await seleccionado.text());
     } catch {
       if (lectura === version) {
         archivo.value = '';
@@ -100,7 +100,7 @@ export function iniciarDivulgacion($) {
         casilla.type = 'checkbox';
         casilla.value = nombre;
         const etiqueta = document.createElement('label');
-        etiqueta.append(casilla, ' ', nombre, ': ', JSON.stringify(verificada.fields[nombre]));
+        etiqueta.append(casilla, ' ', nombre, ': ', valorCanonico(verificada.fields[nombre]));
         etiquetas.push(etiqueta);
         return casilla;
       });
@@ -125,7 +125,7 @@ export function iniciarDivulgacion($) {
     if (!preparada || descargar.disabled) return;
     const paquete = crearPaqueteDivulgacion(preparada, casillas.filter((casilla) => casilla.checked)
       .map((casilla) => casilla.value));
-    const blob = new Blob([JSON.stringify(paquete, null, 2) + '\n'], { type: 'application/json' });
+    const blob = new Blob([valorCanonico(paquete) + '\n'], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const enlace = document.createElement('a');
     enlace.href = url;
