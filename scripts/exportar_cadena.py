@@ -20,18 +20,21 @@ Sin DATA_DIR se usa el de la configuración (.env / variables de entorno). Sin
 
 La exportación JSON contiene solo bloques. En PoW puede importarse como
 ``chain.json`` en un DATA_DIR vacío. La restauración de PBFT necesita el
-respaldo SQLite, que incluye los certificados de commit.
+respaldo SQLite, que incluye los certificados de commit. En una salida con varios enlaces
+físicos, la CLI actualiza el mismo inodo. Si falla también su restauración, el mensaje indica
+dónde quedó la copia completa de la exportación anterior.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
-import stat
 import sys
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -116,6 +119,135 @@ def _reservar_salida(archivo) -> None:
         fcntl.flock(archivo.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def _copiar_a_salida(origen, destino) -> None:
+    """El descriptor sin búfer puede aceptar solo una parte cuando se agota el espacio."""
+    while bloque := origen.read(64 * 1024):
+        restante = memoryview(bloque)
+        while restante:
+            escritos = destino.write(restante)
+            if not escritos:
+                raise OSError("escritura incompleta de la exportación")
+            restante = restante[escritos:]
+
+
+def _actualizar_enlaces(archivo, temporal: Path, longitud: int) -> None:
+    """Mantiene el inodo compartido. Reserva el crecimiento antes de tocar los bytes previos."""
+    respaldo = NamedTemporaryFile(prefix=".upb-anterior-", dir=temporal.parent.parent, delete=False)
+    anterior = Path(respaldo.name)
+    conservar_respaldo = False
+    try:
+        with respaldo:
+            archivo.seek(0)
+            shutil.copyfileobj(archivo, respaldo)
+            respaldo.flush()
+            os.fsync(respaldo.fileno())
+
+        prefijo_modificado = False
+        try:
+            with temporal.open("rb") as nuevo:
+                archivo.seek(longitud)
+                nuevo.seek(longitud)
+                _copiar_a_salida(nuevo, archivo)
+                os.fsync(archivo.fileno())
+                nuevo.seek(0)
+                archivo.seek(0)
+                prefijo_modificado = True
+                _copiar_a_salida(nuevo, archivo)
+                archivo.truncate()
+                os.fsync(archivo.fileno())
+        except OSError:
+            # Libera el espacio reservado por el candidato antes de recuperar el inodo.
+            try:
+                temporal.unlink()
+            except OSError:
+                pass  # Se intenta restaurar también si no se pudo liberar ese espacio.
+            try:
+                archivo.truncate(longitud)
+                if prefijo_modificado:
+                    archivo.seek(0)
+                    with anterior.open("rb") as copia:
+                        _copiar_a_salida(copia, archivo)
+                os.fsync(archivo.fileno())
+                if os.fstat(archivo.fileno()).st_size != longitud:
+                    raise OSError("longitud inesperada al restaurar la exportación")
+            except OSError as error:
+                conservar_respaldo = True
+                raise OSError(f"No se pudo restaurar el archivo; copia anterior en {anterior}") from error
+            raise
+    finally:
+        if not conservar_respaldo:
+            anterior.unlink(missing_ok=True)
+
+
+def _reemplazar(archivo, destino: Path, nuevo: Path) -> None:
+    """Publica el candidato conservando los permisos del archivo que reemplaza."""
+    if os.name == "nt":
+        from ctypes import WinDLL, WinError, get_last_error
+        from uuid import uuid4
+        # ReplaceFileW conserva DACL y flujos NTFS. Una copia con nombre permite
+        # recuperar el original si Windows logra moverlo pero no publicar el nuevo.
+        anterior = destino.with_name(f".upb-anterior-{uuid4().hex}")
+        archivo.close()
+        reemplazar = WinDLL("kernel32", use_last_error=True).ReplaceFileW
+        if not reemplazar(str(destino), str(nuevo), str(anterior), 0, None, None):
+            error = WinError(get_last_error())
+            if anterior.exists() and not destino.exists():
+                try:
+                    anterior.rename(destino)
+                except OSError as fallo:
+                    raise OSError(f"No se pudo restaurar el archivo; copia anterior en {anterior}") from fallo
+            raise error
+        anterior.unlink()
+        return
+
+    original, candidato = os.fstat(archivo.fileno()), nuevo.stat()
+    if (original.st_uid, original.st_gid) != (candidato.st_uid, candidato.st_gid):
+        os.chown(nuevo, original.st_uid, original.st_gid)
+    shutil.copystat(destino, nuevo)
+    os.utime(nuevo, ns=(candidato.st_atime_ns, candidato.st_mtime_ns))
+    nuevo.replace(destino)
+
+
+def _publicar_json(salida: Path, texto: str) -> None:
+    destino = salida.resolve()
+    if destino.exists() and not destino.is_file():
+        with open(destino, "a", encoding="utf-8") as flujo:
+            flujo.write(texto)
+        return
+
+    with ExitStack() as pila:
+        if os.name == "nt":
+            # Windows exige cerrar el destino para reemplazarlo. O_EXCL reserva el nombre
+            # durante ese intervalo y O_TEMPORARY lo libera incluso si el proceso termina.
+            nombre = hashlib.sha256(os.fsencode(os.path.normcase(destino.name))).hexdigest()
+            reserva = destino.with_name(f".upb-export-{nombre}.lock")
+            fd = os.open(reserva, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY, 0o600)
+            pila.callback(os.close, fd)
+        archivo = pila.enter_context(open(
+            destino, "r+b", buffering=0, opener=lambda ruta, flags: os.open(ruta, flags | os.O_CREAT, 0o666),
+        ))
+        _reservar_salida(archivo)
+        original = os.fstat(archivo.fileno())
+        if not os.path.samestat(original, destino.stat()):
+            raise OSError("el destino de exportación cambió durante la apertura")
+        archivo.seek(0)
+        if archivo.read(16) == b"SQLite format 3\x00":
+            raise OSError("el destino de exportación contiene una base SQLite")
+
+        with TemporaryDirectory(dir=destino.parent) as carpeta:
+            temporal = Path(carpeta) / "nuevo.json"
+            with open(temporal, "w", encoding="utf-8") as nuevo:
+                nuevo.write(texto)
+                nuevo.flush()
+                os.fsync(nuevo.fileno())
+            if not os.path.samestat(original, destino.stat()):
+                raise OSError("el destino de exportación cambió durante la escritura")
+            if os.fstat(archivo.fileno()).st_nlink > 1:
+                _actualizar_enlaces(archivo, temporal, original.st_size)
+            else:
+                _reemplazar(archivo, destino, temporal)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Exporta bloques a JSON o crea un respaldo SQLite restaurable (P2-4).")
     parser.add_argument("data_dir", nargs="?", help="directorio de datos del nodo")
@@ -153,19 +285,7 @@ def main(argv=None) -> None:
             print(texto)
         return
     try:
-        # Abrir sin truncar permite proteger también respaldos con nombres arbitrarios.
-        with open(salida, "a", encoding="utf-8") as f:
-            if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                _reservar_salida(f)
-                archivo = os.fstat(f.fileno())
-                if archivo.st_size:
-                    with open(salida, "rb", buffering=0) as lectura:
-                        if not os.path.samestat(archivo, os.fstat(lectura.fileno())):
-                            parser.error("el destino de exportación cambió durante la apertura")
-                        if lectura.read(16) == b"SQLite format 3\x00":
-                            parser.error("el destino de exportación contiene una base SQLite")
-                f.truncate(0)
-            f.write(texto)
+        _publicar_json(salida, texto)
     except OSError as e:
         parser.exit(1, f"No se pudo escribir la exportación: {e}\n")
     # Una consola con alfabeto limitado puede representar parte de la ruta con escapes.
