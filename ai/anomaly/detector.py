@@ -43,7 +43,7 @@ from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Deque, List, Optional, Tuple
+from typing import Deque, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -469,6 +469,10 @@ class BlockAnomalyDetector:
         self._block_times: List[float] = []
         self._block_sizes: List[int] = []
 
+    @property
+    def window(self) -> int:
+        return self._window
+
     def reset(self) -> None:
         """Vacía la ventana (tras una reorganización la historia previa ya no es la de la cadena)."""
         self._block_times.clear()
@@ -478,12 +482,14 @@ class BlockAnomalyDetector:
         """Evalúa un bloque contra la ventana actual SIN registrarlo (las lecturas no mutan, P1-6)."""
         return self.record_block(block, record=False)
 
+    def evaluate_historical_block(self, block: dict, times: Sequence[float]) -> AnomalyReport:
+        """Evalúa con las marcas temporales canónicas de la ventana hasta el propio bloque."""
+        return self._report(block, times, block["header"]["timestamp"], len(block["transactions"]))
+
     def record_block(self, block: dict, record: bool = True) -> AnomalyReport:
         header = block.get("header", {})
         timestamp = header.get("timestamp", time.time())
         n_tx = len(block.get("transactions", []))
-        difficulty = header.get("difficulty", 4)
-
         times, sizes = self._block_times, self._block_sizes
         if not record:
             times, sizes = list(times), list(sizes)
@@ -492,7 +498,9 @@ class BlockAnomalyDetector:
         if len(times) > self._window:
             times.pop(0)
             sizes.pop(0)
+        return self._report(block, times, timestamp, n_tx)
 
+    def _report(self, block: dict, times: Sequence[float], timestamp: float, n_tx: int) -> AnomalyReport:
         estadisticas = None
         if len(times) >= 3:
             intervalos = [times[i] - times[i - 1] for i in range(1, len(times))]
@@ -510,7 +518,7 @@ class BlockAnomalyDetector:
             is_anomaly=score >= self.THRESHOLD,
             features={
                 "n_transactions": n_tx,
-                "difficulty": difficulty,
+                "difficulty": block.get("header", {}).get("difficulty", 4),
                 "timestamp": timestamp,
             },
             explanation=explanation,

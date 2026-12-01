@@ -934,13 +934,23 @@ async def get_block_by_hash(block_hash: str, node: NodeState = Depends(get_node)
     return block.to_dict()
 
 
+def _detalle_bloque(node: NodeState, index: int) -> JSONResponse:
+    # Los bloques confirmados conservan su posición. Una reorganización publica
+    # otra lista, así que el bloque y sus predecesores se leen de la misma rama.
+    cadena = node.blockchain.chain
+    if index < 0 or index >= len(cadena):
+        raise HTTPException(404, "Bloque no encontrado")
+    detector = node.block_anomaly_detector
+    inicio = max(1, index + 1 - detector.window)  # El génesis no alimenta el detector.
+    marcas = [bloque.header.timestamp for bloque in cadena[inicio:index + 1]]
+    bloque = cadena[index].to_dict()
+    informe = detector.evaluate_historical_block(bloque, marcas)
+    return JSONResponse({**bloque, "anomaly": informe.to_dict()})
+
+
 @router.get("/blocks/{index}")
 async def get_block(index: int, node: NodeState = Depends(get_node)):
-    if index < 0 or index >= len(node.blockchain.chain):
-        raise HTTPException(404, "Bloque no encontrado")
-    block = node.blockchain.chain[index]
-    report = node.block_anomaly_detector.peek_block(block.to_dict())   # lectura pura: no muta el detector
-    return {**block.to_dict(), "anomaly": report.to_dict()}
+    return await asyncio.to_thread(_detalle_bloque, node, index)
 
 
 def _progress_publisher(node: NodeState, difficulty: int, max_per_s: float = 2.0):
