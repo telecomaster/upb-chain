@@ -59,9 +59,46 @@ export async function verifyProof(hoja, prueba, raiz) {
   return actual === raiz;
 }
 
+class NumeroJson {
+  constructor(canonico) {
+    this.canonico = canonico;
+  }
+}
+
+function numeroCanonico(token) {
+  if (!/[.eE]/.test(token)) return token === '-0' ? '0' : token;
+  const numero = Number(token);
+  if (!Number.isFinite(numero)) throw new RangeError('Número fuera del rango de un decimal.');
+  if (Object.is(numero, -0)) return '-0.0';
+  const [coeficiente, exponenteTexto] = numero.toExponential().split('e');
+  const exponente = Number(exponenteTexto);
+  // Python usa notación científica fuera de este intervalo y al menos dos dígitos de exponente.
+  if (exponente < -4 || exponente >= 16) {
+    const signo = exponente < 0 ? '-' : '+';
+    return coeficiente + 'e' + signo + String(Math.abs(exponente)).padStart(2, '0');
+  }
+  const decimal = String(numero);
+  return decimal.includes('.') ? decimal : decimal + '.0';
+}
+
+export function parsearDivulgacion(texto) {
+  JSON.parse(texto); // Valida antes de transformar los números en cadenas para preservar su tipo.
+  const tokens = /("(?:[^"\\]|\\.)*")([ \t\r\n]*:)?|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  const marcado = texto.replace(tokens, (token, cadena, clave, numero) => {
+    if (clave) return token;
+    // Las cadenas originales también se marcan para que nunca se confundan con números.
+    if (cadena) return '"\\u0001' + cadena.slice(1);
+    return '"\\u0000' + numero + '"';
+  });
+  return JSON.parse(marcado, (_, valor) => {
+    if (typeof valor !== 'string') return valor;
+    return valor.charCodeAt(0) === 0 ? new NumeroJson(numeroCanonico(valor.slice(1))) : valor.slice(1);
+  });
+}
+
 // json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-// Limitación: un float entero (1.0) se serializa "1" aquí y "1.0" en Python.
 export function valorCanonico(v) {
+  if (v instanceof NumeroJson) return v.canonico;
   if (Array.isArray(v)) return '[' + v.map(valorCanonico).join(',') + ']';
   if (v !== null && typeof v === 'object') {
     return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + valorCanonico(v[k])).join(',') + '}';

@@ -178,6 +178,8 @@ Flujos de trabajo y orden de dependencias:
   que quiera. Paso previo a ZKP.
   - [x] La billetera comprueba el registro privado contra el compromiso de una credencial
     de la cuenta y descarga solo los campos seleccionados con sus pruebas para el kiosco (#17).
+  - [x] Al compartir un campo numérico o comprobarlo en el kiosco, se conserva su tipo JSON.
+    Un registro emitido con `1.0` sigue validando su compromiso original (#24).
   - [x] El kiosco retira el archivo y los campos divulgados al iniciar otra verificación.
     Las consultas y las lecturas de archivos anteriores no modifican el resultado vigente.
   - [x] Si el ID enviado está vacío o es inválido, el kiosco anuncia el error, retira el
