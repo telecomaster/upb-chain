@@ -371,7 +371,7 @@ def test_cli_secuencial_publica_informe_segun_confirmacion(fases, tmp_path, monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("divergencia", ["prueba", "certificado", "predecesor"])
+@pytest.mark.parametrize("divergencia", ["prueba", "certificado", "predecesor", "salud"])
 async def test_no_certifica_un_voto_sin_evidencia_concordante(fases, divergencia):
     solicitudes = []
     if divergencia == "predecesor":
@@ -385,13 +385,25 @@ async def test_no_certifica_un_voto_sin_evidencia_concordante(fases, divergencia
                 return {**valor, "block_hash": "0" * 64}
             if divergencia == "certificado" and request.url.path.endswith("/certificate"):
                 return {**valor, "commits": valor["commits"][:2]}
+            if (divergencia == "salud" and request.url.path == "/health" and valor["height"] > 0
+                    and replica is fase.manifiesto["replicas"][0]):
+                return {**valor, "node_id": "fuera-del-ensayo"}
         return valor
 
-    resultado = await measure(*(f.manifiesto for f in fases), votes=1, interval=0.5, drain=2,
+    votos = 2 if divergencia == "salud" else 1
+    resultado = await measure(*(f.manifiesto for f in fases), votes=votos, interval=2, drain=2,
                               transport=transporte(fases, solicitudes, alterar))
     assert not resultado["completo"]
-    assert resultado["sin_analitica"]["certificadas"] == 1
-    assert resultado["con_analitica"]["certificadas"] == 0
+    assert resultado["sin_analitica"]["certificadas"] == votos
+    carga = resultado["con_analitica"]
+    assert carga["certificadas"] == 0
+    if divergencia == "salud":
+        assert carga["motivo"] == "Salud o identidad inesperada"
+        assert carga["intentadas"] == carga["omitidas"] == 1
+        peticiones_con_carga = [r for r in solicitudes if r.url.port >= 22000]
+        assert sum(r.method == "POST" for r in peticiones_con_carga) == 1
+        assert not any(r.url.path == "/blocks" or r.url.path.endswith(("/proof", "/certificate"))
+                       for r in peticiones_con_carga)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("membresia_cambia", [False, True], ids=["nuevo-primario", "otra-llave"])
@@ -463,6 +475,164 @@ async def test_detiene_admisiones_sin_repetir_un_post_fallido(fases, monkeypatch
     assert fase["ambiguas"] == int(ambigua) and fase["rechazadas"] == int(not ambigua)
     assert sum(r.method == "POST" for r in solicitudes) == 1
     assert all(r.url.path != "/ai/analytics" for r in solicitudes)
+
+
+@pytest.mark.asyncio
+async def test_post_ambiguo_corta_nueva_analitica_y_conserva_el_certificado(fases, monkeypatch):
+    solicitudes = []
+    admision_original = fases[1].admitir
+
+    def perder_respuesta(cuerpo):
+        admision_original(cuerpo)
+        raise httpx.ReadTimeout("respuesta perdida en transporte simulado")
+
+    monkeypatch.setattr(fases[1], "admitir", perder_respuesta)
+    informe = await measure(*(f.manifiesto for f in fases), votes=3, interval=0.5, drain=1,
+                            transport=transporte(fases, solicitudes))
+
+    assert not informe["completo"] and informe["sin_analitica"]["certificadas"] == 3
+    fase = informe["con_analitica"]
+    assert fase["programadas"] == 3 and fase["omitidas"] == 2 and fase["intentadas"] == 1
+    assert fase["ambiguas"] == 1 and fase["admitidas"] == fase["rechazadas"] == 0
+    assert fase["observadas"] == fase["certificadas"] == 1
+    assert fase["motivo"] == "No se pudo determinar si el POST fue admitido"
+    post_con_carga = [r for r in solicitudes if r.url.port >= 22000 and r.method == "POST"]
+    assert len(post_con_carga) == 1
+    assert not any(r.url.path == "/ai/analytics" for r in solicitudes)
+    assert fase["lecturas_analitica"] == {}
+
+
+@pytest.mark.asyncio
+async def test_corte_de_segunda_fase_deja_terminar_analitica_en_vuelo(fases):
+    solicitudes = []
+    corte = asyncio.Event()
+    analitica_iniciada = asyncio.Event()
+    analitica_en_vuelo = 0
+    trama = transporte(fases, solicitudes)
+
+    async def responder(request):
+        nonlocal analitica_en_vuelo
+        ruta = request.url.path
+        respuesta = await trama.handle_async_request(request)
+        if request.url.port < 22000:
+            return respuesta
+        if ruta == "/ai/analytics":
+            assert not corte.is_set()
+            analitica_en_vuelo += 1
+            if analitica_en_vuelo == 2:
+                analitica_iniciada.set()
+            await corte.wait()
+        if request.method == "POST":
+            await analitica_iniciada.wait()
+            corte.set()
+        if ruta == "/health" and not corte.is_set():
+            return httpx.Response(200, json={**respuesta.json(), "height": 0})
+        return respuesta
+
+    async with asyncio.timeout(6):
+        informe = await measure(*(f.manifiesto for f in fases), votes=3, interval=0.5, drain=1,
+                                stop_event=corte, transport=httpx.MockTransport(responder))
+
+    assert not informe["completo"] and informe["sin_analitica"]["certificadas"] == 3
+    fase = informe["con_analitica"]
+    assert fase["motivo"] == "Corte solicitado"
+    assert fase["programadas"] == 3 and fase["omitidas"] == 2 and fase["intentadas"] == 1
+    assert fase["admitidas"] == fase["observadas"] == fase["certificadas"] == 1
+    assert fase["ambiguas"] == fase["rechazadas"] == 0
+    assert fase["lecturas_analitica"] == {"200": 2}
+    assert sum(r.url.port >= 22000 and r.method == "POST" for r in solicitudes) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("externo", [False, True], ids=["post-ambiguo", "senal"])
+async def test_corte_acorta_drenaje_e_impide_buscar_evidencia_despues_del_plazo(
+    fases, monkeypatch, externo
+):
+    solicitudes = []
+    corte = asyncio.Event()
+    consultas_en_vuelo = asyncio.Event()
+    vencer_drenaje = asyncio.Event()
+    salud_tras_corte = 0
+    peticiones_vencidas = []
+    salto = 0.0
+    reloj_real = latencia_pbft.perf_counter
+    monkeypatch.setattr(latencia_pbft, "perf_counter", lambda: reloj_real() + salto)
+    trama = transporte(fases, solicitudes)
+
+    async def responder(request):
+        nonlocal salud_tras_corte
+        if vencer_drenaje.is_set():
+            peticiones_vencidas.append(request)
+        respuesta = await trama.handle_async_request(request)
+        if request.method == "POST":
+            corte.set()
+            if not externo:
+                raise httpx.ReadTimeout("respuesta perdida en transporte simulado")
+        if request.url.path == "/health" and corte.is_set():
+            salud_tras_corte += 1
+            if salud_tras_corte == 4:
+                consultas_en_vuelo.set()
+            await vencer_drenaje.wait()
+        return respuesta
+
+    async def avanzar_reloj():
+        nonlocal salto
+        await consultas_en_vuelo.wait()
+        # Supera el drenaje de un segundo y queda por debajo del último turno de cuatro segundos.
+        salto = 1.25
+        vencer_drenaje.set()
+
+    async def cambiar_red():
+        pytest.fail("No debe iniciar el recambio tras el corte de la primera fase")
+
+    opciones = {"stop_event": corte} if externo else {}
+    async with asyncio.timeout(5):
+        async with asyncio.TaskGroup() as grupo:
+            grupo.create_task(avanzar_reloj())
+            medicion = grupo.create_task(measure(
+                *(f.manifiesto for f in fases), votes=3, interval=2, drain=1,
+                between_phases=cambiar_red, transport=httpx.MockTransport(responder), **opciones,
+            ))
+    informe = medicion.result()
+    assert not informe["completo"] and "con_analitica" not in informe
+    fase = informe["sin_analitica"]
+    assert fase["motivo"] == ("Corte solicitado" if externo
+                              else "No se pudo determinar si el POST fue admitido")
+    assert fase["programadas"] == 3 and fase["omitidas"] == 2 and fase["intentadas"] == 1
+    assert fase["admitidas"] == int(externo) and fase["ambiguas"] == int(not externo)
+    assert fase["observadas"] == fase["certificadas"] == 0
+    assert fase["latencia_ms"] == fase["latencia_observada_ms"] == {"mediana": None, "p95": None}
+    assert not peticiones_vencidas
+    assert all(r.url.port < 22000 for r in solicitudes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evidencia", ["proof", "certificate"])
+async def test_no_cuenta_evidencia_recibida_despues_del_plazo(fases, monkeypatch, evidencia):
+    solicitudes = []
+    expediente_vencido = False
+    reloj_real = latencia_pbft.perf_counter
+    monkeypatch.setattr(latencia_pbft, "perf_counter",
+                        lambda: reloj_real() + (2 if expediente_vencido else 0))
+
+    def vencer_plazo(request, fase, replica, valor):
+        nonlocal expediente_vencido
+        if request.url.path.endswith(f"/{evidencia}") and (
+            evidencia == "certificate" or replica is fase.manifiesto["replicas"][-1]
+        ):
+            # Incluso una respuesta válida puede retornar cuando ya venció la fase.
+            expediente_vencido = True
+        return valor
+
+    informe = await measure(*(f.manifiesto for f in fases), votes=1, drain=1,
+                            transport=transporte(fases, solicitudes, vencer_plazo))
+
+    assert expediente_vencido and not informe["completo"] and "con_analitica" not in informe
+    fase = informe["sin_analitica"]
+    assert fase["admitidas"] == 1 and fase["certificadas"] == 0
+    assert fase["latencia_ms"] == {"mediana": None, "p95": None}
+    assert fase["motivo"] == "Se agotó el plazo de observación"
+    assert fase["observadas"] == int(evidencia == "certificate")
 
 
 async def iniciar_fase_real(pila, tmp_path, nombre, servidores):

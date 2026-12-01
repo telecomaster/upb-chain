@@ -43,6 +43,10 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
   - [x] **Fases PBFT por turnos.** Con `--secuencial`, el arnés de loopback espera el recambio
     de red en la terminal y comprueba la segunda fase justo antes de enviar votos. Si el
     recambio se rechaza o falla la comprobación, el informe conserva los resultados de la primera.
+  - [x] **Corte y drenaje del ensayo PBFT.** Ante un corte, el ensayo deja de enviar votos y de
+    iniciar consultas de analítica. Conserva el informe parcial y busca pruebas de los votos ya
+    enviados hasta el plazo original o hasta agotar el drenaje desde el corte, lo que suceda
+    primero. Un fallo al comprobar la red o la evidencia detiene también la observación.
   - [x] **Dependencias Python de Raspberry Pi OS Bookworm.** El instalador usa versiones y hashes
     fijados para ARM64 con CPython 3.11. La [guía de despliegue](despliegue_rpi.md#5-instalar-y-arrancar-las-réplicas-setup_rpish-una-vez-por-réplica)
     documenta el comando de actualización y la regeneración del archivo.

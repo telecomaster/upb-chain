@@ -42,10 +42,15 @@ MAX_MANIFIESTO = 32 * 1024
 LIMITE_HTTP = 1.0
 LIMITE_PREFLIGHT = 5.0
 SONDEO = 0.5
+MOTIVO_CORTE = "Corte solicitado"
 
 
 class BenchmarkError(RuntimeError):
     """La configuración o una comprobación del ensayo no coincide con lo esperado."""
+
+
+class _CorteSolicitado(BenchmarkError):
+    """El operador pidió concluir el ensayo."""
 
 
 def _exigir(condicion, mensaje):
@@ -109,13 +114,16 @@ def _normalizar(manifiesto):
 class _HTTP:
     """Cliente con plazo total por consulta y límite de lecturas por fase."""
 
-    def __init__(self, cliente):
+    def __init__(self, cliente, antes_de_leer=None):
         self.cliente = cliente
+        self.antes_de_leer = antes_de_leer
         self.lecturas = 0
 
     async def pedir(self, replica, ruta, *, tx=None, estados=(200,), sin_cuerpo=False):
         metodo = "GET" if tx is None else "POST"
         if metodo == "GET":
+            if self.antes_de_leer is not None:
+                self.antes_de_leer()
             _exigir(self.lecturas < MAX_LECTURAS, "Presupuesto de lecturas agotado")
             self.lecturas += 1
         # No propagar el origen, la carga ni la respuesta cruda a la salida.
@@ -246,9 +254,18 @@ async def _prueba(http, replica, tx_id):
     return llegada, prueba
 
 
+async def _consultar_replicas(consulta, replicas):
+    try:
+        async with asyncio.TaskGroup() as grupo:
+            tareas = [grupo.create_task(consulta(replica)) for replica in replicas]
+    except* BenchmarkError as errores:
+        raise errores.exceptions[0] from None
+    return [tarea.result() for tarea in tareas]
+
+
 async def _confirmar(http, replicas, tx_id, bloque, arbol, posicion):
     indice = bloque["header"]["index"]
-    respuestas = await asyncio.gather(*(_prueba(http, replica, tx_id) for replica in replicas))
+    respuestas = await _consultar_replicas(lambda replica: _prueba(http, replica, tx_id), replicas)
     # La respuesta no informa el índice de la hoja. Derivar su camino del bloque.
     hoja = arbol.leaves[posicion]
     camino = arbol.proof(posicion)
@@ -283,7 +300,7 @@ async def _certificado(http, primario, bloque, replicas):
     return True
 
 
-async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica):
+async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica, stop_event):
     replicas = manifiesto["replicas"]
     iniciadas = {}
     conteos = Counter()
@@ -292,11 +309,42 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
     certificadas = {}
     fin_envios = asyncio.Event()
     corte = asyncio.Event()
-    motivos = []
+    motivo = None
+    loop = asyncio.get_running_loop()
     inicio = perf_counter()
     fin = inicio + (len(votos) - 1) * intervalo + drenaje
+    plazo = asyncio.timeout_at(loop.time() + max(0, fin - perf_counter()))
 
-    async def consultar_analitica():
+    def cortar(causa, *, inmediato=False):
+        nonlocal fin, motivo
+        if motivo is None:
+            motivo = causa
+            corte.set()
+        elif not inmediato:
+            return
+        nuevo_fin = min(fin, perf_counter() + (0 if inmediato else drenaje))
+        if nuevo_fin < fin and not plazo.expired():
+            fin = nuevo_fin
+            plazo.reschedule(loop.time() + max(0, fin - perf_counter()))
+
+    def corte_activo():
+        if stop_event is not None and stop_event.is_set():
+            cortar(MOTIVO_CORTE)
+        return corte.is_set()
+
+    async def esperar_corte():
+        await stop_event.wait()
+        corte_activo()
+
+    def comprobar_plazo():
+        corte_activo()
+        _exigir(perf_counter() < fin, "Se agotó el plazo de observación")
+
+    http.antes_de_leer = comprobar_plazo
+
+    async def consultar_analitica(limite):
+        if corte_activo() or perf_counter() >= min(limite, fin):
+            return
         estado, _ = await http.pedir(primario, "/ai/analytics", estados=(200, 503), sin_cuerpo=True)
         _exigir(estado in (200, 503), "Consulta de analítica fallida")
         consultas[str(estado)] += 1
@@ -306,15 +354,24 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
         try:
             for turno, tx in enumerate(votos):
                 previsto = inicio + turno * intervalo
-                await asyncio.sleep(max(0, previsto - perf_counter()))
-                if corte.is_set():
+                restante = previsto - perf_counter()
+                if restante > 0:
+                    try:
+                        async with asyncio.timeout(restante):
+                            await corte.wait()
+                    except TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(0)
+                if corte_activo():
                     break
-                if perf_counter() >= min(previsto + intervalo, fin):
+                limite = min(previsto + intervalo, fin)
+                if perf_counter() >= limite:
                     continue
                 tx_id = tx["tx_id"]
                 iniciadas[tx_id] = (perf_counter(), tx)
                 if analitica and all(tarea.done() for tarea in analisis):
-                    analisis = [grupo.create_task(vigilar(consultar_analitica()))
+                    analisis = [grupo.create_task(vigilar(consultar_analitica, limite))
                                 for _ in range(2)]
                 try:
                     estado, admision = await http.pedir(primario, "/transactions", tx=tx)
@@ -335,7 +392,11 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
             fin_envios.set()
 
     async def leer_altura(replica):
-        return _salud(await http.get(replica, "/health"), manifiesto, replica)
+        try:
+            return _salud(await http.get(replica, "/health"), manifiesto, replica)
+        except BenchmarkError as error:
+            cortar(str(error), inmediato=True)
+            raise
 
     async def observar():
         alturas = [0] * REPLICAS
@@ -346,8 +407,10 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
         sin_certificado = set()
         proxima_red = inicio + 2
         while perf_counter() < fin:
+            if fin_envios.is_set() and len(certificadas) == len(iniciadas):
+                break
             turno = perf_counter()
-            nuevas = await asyncio.gather(*(leer_altura(r) for r in replicas))
+            nuevas = await _consultar_replicas(leer_altura, replicas)
             _exigir(all(vieja <= nueva <= len(iniciadas) for vieja, nueva in zip(alturas, nuevas)),
                     "Retroceso de altura o actividad ajena al ensayo")
             alturas = nuevas
@@ -389,12 +452,15 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
                 if tx_id not in observadas:
                     llegada = await _confirmar(http, replicas, tx_id, bloque,
                                                arboles[altura], posicion)
+                    comprobar_plazo()
                     if llegada is None:
                         continue
                     observadas[tx_id] = (llegada - iniciadas[tx_id][0]) * 1000
                 if altura not in certificados and altura not in solicitados:
                     solicitados.add(altura)
-                    if await _certificado(http, primario, bloque, replicas):
+                    valido = await _certificado(http, primario, bloque, replicas)
+                    comprobar_plazo()
+                    if valido:
                         certificados.add(altura)
                     else:
                         _exigir(altura not in sin_certificado, "Bloque sin certificado PBFT verificable")
@@ -405,25 +471,31 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
                 break
             await asyncio.sleep(max(0, min(turno + SONDEO, fin) - perf_counter()))
 
-    async def vigilar(corrutina):
+    async def vigilar(funcion, *args, inmediato=False):
         try:
-            await corrutina
+            await funcion(*args)
         except BenchmarkError as error:
-            motivos.append(str(error))
-            corte.set()
+            cortar(str(error), inmediato=inmediato)
 
     try:
-        async with asyncio.timeout_at(asyncio.get_running_loop().time() + max(0, fin - perf_counter())):
-            async with asyncio.TaskGroup() as grupo:
-                grupo.create_task(vigilar(enviar(grupo)))
-                grupo.create_task(vigilar(observar()))
+        async with plazo:
+            async with asyncio.TaskGroup() as vigilancia:
+                aviso = vigilancia.create_task(esperar_corte()) if stop_event is not None else None
+                try:
+                    async with asyncio.TaskGroup() as grupo:
+                        grupo.create_task(vigilar(enviar, grupo))
+                        grupo.create_task(vigilar(observar, inmediato=True))
+                    corte_activo()
+                finally:
+                    if aviso is not None:
+                        aviso.cancel()
     except TimeoutError:
-        motivos.append("Se agotó el plazo de observación")
-    completo = not motivos and len(certificadas) == len(votos)
-    if not completo and not motivos:
-        motivos.append("Quedaron turnos omitidos o votos sin confirmación certificada")
+        motivo = motivo or "Se agotó el plazo de observación"
+    completo = motivo is None and len(certificadas) == len(votos)
+    if not completo and motivo is None:
+        motivo = "Quedaron turnos omitidos o votos sin confirmación certificada"
     return {
-        "completo": completo, "motivo": motivos[0] if motivos else None,
+        "completo": completo, "motivo": motivo,
         "programadas": len(votos), "omitidas": len(votos) - len(iniciadas),
         "intentadas": len(iniciadas), "admitidas": conteos["admitidas"],
         "ambiguas": conteos["ambiguas"], "rechazadas": conteos["rechazadas"],
@@ -435,12 +507,14 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
 
 
 async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, transport=None,
-                  between_phases=None):
+                  between_phases=None, stop_event: asyncio.Event | None = None):
     """Ejecuta dos fases aisladas y devuelve métricas agregadas.
 
     Con between_phases, la corrutina de recambio se espera tras completar la
     primera fase y antes de comprobar la segunda. Puede rechazar el recambio
     con BenchmarkError para conservar el resultado parcial.
+    stop_event permite detener nuevos votos y consultas de carga. Se conservan
+    las métricas parciales y se observan los votos ya enviados dentro del drenaje.
     """
     _exigir(type(votes) is int and 1 <= votes <= MAX_VOTOS, "Cantidad de votos fuera de rango")
     _exigir(type(interval) in (int, float) and 0.5 <= interval <= 2,
@@ -456,6 +530,11 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
     resultado = {"parametros": {"votos_por_fase": votes, "intervalo_s": interval,
                                 "drenaje_s": drain, "sondeo_s": SONDEO,
                                 "max_lecturas_por_fase": MAX_LECTURAS}}
+
+    def comprobar_corte():
+        if stop_event is not None and stop_event.is_set():
+            raise _CorteSolicitado(MOTIVO_CORTE)
+
     async with AsyncExitStack() as sesiones:
         async def abrir_cliente():
             return await sesiones.enter_async_context(httpx.AsyncClient(
@@ -463,32 +542,39 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
                 headers={"Accept-Encoding": "identity"}, limits=httpx.Limits(max_connections=8)
             ))
 
-        cliente = await abrir_cliente()
-        if between_phases is None:
-            try:
-                async with asyncio.timeout(2 * LIMITE_PREFLIGHT):
-                    for manifiesto in (base, carga):
-                        await _preflight(_HTTP(cliente), manifiesto)
-            except TimeoutError:
-                raise BenchmarkError("Se agotó el plazo de comprobación inicial") from None
         try:
+            comprobar_corte()
+            cliente = await abrir_cliente()
+            if between_phases is None:
+                try:
+                    async with asyncio.timeout(2 * LIMITE_PREFLIGHT):
+                        for manifiesto in (base, carga):
+                            await _preflight(_HTTP(cliente, comprobar_corte), manifiesto)
+                except TimeoutError:
+                    raise BenchmarkError("Se agotó el plazo de comprobación inicial") from None
             for fase, manifiesto in (("sin_analitica", base), ("con_analitica", carga)):
+                comprobar_corte()
                 if fase == "con_analitica" and between_phases is not None:
                     await sesiones.aclose()
+                    comprobar_corte()
                     await between_phases()
+                    comprobar_corte()
                     cliente = await abrir_cliente()
-                http = _HTTP(cliente)
+                http = _HTTP(cliente, comprobar_corte)
                 try:
                     async with asyncio.timeout(LIMITE_PREFLIGHT):
                         # La vista puede cambiar mientras se ejecuta la otra fase.
                         primario = await _preflight(http, manifiesto)
                 except TimeoutError:
                     raise BenchmarkError("Se agotó el plazo de comprobación previa a la carga") from None
+                comprobar_corte()
                 medicion = await _fase(http, manifiesto, primario, _votos(votes), interval, drain,
-                                       analitica=fase == "con_analitica")
+                                       analitica=fase == "con_analitica", stop_event=stop_event)
                 resultado[fase] = medicion
                 if not medicion["completo"]:
                     break
+        except _CorteSolicitado as error:
+            resultado["motivo"] = str(error)
         except BenchmarkError as error:
             if "sin_analitica" not in resultado:
                 raise
