@@ -23,25 +23,39 @@ const credenciales = (...ids) => ({
 const respuesta = valor => ({ ok: true, json: async () => valor });
 const completarRespuestas = () => new Promise(resolve => setImmediate(resolve));
 
-function elemento() {
-  const atributos = new Map();
-  return {
-    value: '', texto: '', style: {}, children: [],
-    get textContent() { return this.texto; },
-    set textContent(texto) {
-      this.texto = String(texto);
-      this.children = [];
-    },
-    classList: { add() {}, remove() {}, toggle() {} },
-    setAttribute(nombre, valor) { atributos.set(nombre, String(valor)); },
-    getAttribute(nombre) { return atributos.get(nombre) ?? null; },
-    replaceChildren(...children) { this.children = children; },
-    append(...children) { this.children.push(...children); },
-  };
-}
-
 async function preparar(caso) {
   let pestanaActiva;
+  function elemento(etiqueta) {
+    const atributos = new Map();
+    return {
+      etiqueta, value: '', texto: '', style: {}, children: [],
+      get textContent() { return this.texto; },
+      set textContent(texto) {
+        this.texto = String(texto);
+        this.replaceChildren();
+      },
+      classList: { add() {}, remove() {}, toggle() {} },
+      setAttribute(nombre, valor) { atributos.set(nombre, String(valor)); },
+      getAttribute(nombre) { return atributos.get(nombre) ?? null; },
+      focus() { pestanaActiva.foco = this; },
+      contains(objetivo) {
+        return this === objetivo || this.children.some(hijo => hijo.contains?.(objetivo));
+      },
+      querySelectorAll(selector) {
+        assert.equal(selector, 'a[href]');
+        return this.children.flatMap(hijo => hijo.querySelectorAll
+          ? [...(hijo.etiqueta === 'a' && hijo.href ? [hijo] : []), ...hijo.querySelectorAll(selector)]
+          : []);
+      },
+      replaceChildren(...children) {
+        if (pestanaActiva.foco !== this && this.contains(pestanaActiva.foco)) {
+          pestanaActiva.foco = pestanaActiva.cuerpo;
+        }
+        this.children = children;
+      },
+      append(...children) { this.children.push(...children); },
+    };
+  }
   function campo(id) {
     const { elementos } = pestanaActiva;
     if (!elementos.has(id)) elementos.set(id, elemento());
@@ -78,7 +92,10 @@ async function preparar(caso) {
     cierreDescifrado = { entrar, espera };
     return { iniciado, liberar };
   }
-  globalThis.document = { getElementById: campo, createElement: elemento };
+  globalThis.document = {
+    getElementById: campo, createElement: elemento,
+    get activeElement() { return pestanaActiva.foco; },
+  };
   globalThis.location = { search: '' };
   globalThis.confirm = () => pestanaActiva.confirmar;
   globalThis.localStorage = {
@@ -107,7 +124,9 @@ async function preparar(caso) {
   };
 
   async function abrirPestana(nombre) {
-    const pestana = { elementos: new Map(), confirmar: true, fallaGuardado: false, fallaLectura: false };
+    const cuerpo = elemento('body');
+    const pestana = { cuerpo, foco: cuerpo, elementos: new Map(), confirmar: true,
+      fallaGuardado: false, fallaLectura: false };
     const usar = () => { pestanaActiva = pestana; };
     usar();
     await import('../../dashboard/static/billetera.js?' + caso + '-' + nombre);
@@ -172,15 +191,18 @@ test('al importar otra cuenta desaparecen los enlaces anteriores durante la carg
 });
 
 test('una respuesta de la cuenta anterior no reemplaza los enlaces de la cuenta actual', async () => {
-  const { importar, pulsar, detenerCredenciales, enlaces } = await preparar('reemplazar');
+  const { importar, pulsar, detenerCredenciales, enlaces, elementosDescarga } = await preparar('reemplazar');
   const anterior = detenerCredenciales(0);
   const actualizacion = pulsar('btn-refrescar');
   await anterior.iniciada;
   await importar(1);
   assert.deepEqual(enlaces(), descargar(ids[1]));
+  const enlaceActual = elementosDescarga()[0];
+  enlaceActual.focus();
   anterior.responder(ids[0]);
   await actualizacion;
   assert.deepEqual(enlaces(), descargar(ids[1]));
+  assert.ok(document.activeElement === enlaceActual, 'Una respuesta obsoleta movió el foco');
 });
 
 test('olvidar quita los enlaces y una respuesta tardía no los restaura', async () => {
@@ -217,7 +239,7 @@ test('una actualización anterior no reemplaza enlaces más recientes de la mism
 });
 
 test('un 503 señala que la vigencia quedó desactualizada hasta la próxima consulta exitosa', async () => {
-  const { campo, pulsar, detener, enlaces } = await preparar('vigencia');
+  const { campo, pulsar, detener, enlaces, elementosDescarga } = await preparar('vigencia');
   const aviso = campo('credenciales-estado');
   assert.match(campo('credenciales').children[0].textContent, /\(ACTIVE\)/u);
   assert.equal(aviso.textContent, '');
@@ -225,12 +247,15 @@ test('un 503 señala que la vigencia quedó desactualizada hasta la próxima con
   const fallo = detener(ruta(0));
   const consulta = pulsar('btn-refrescar');
   await fallo.iniciada;
+  const enlaceEnfocado = elementosDescarga()[0];
+  enlaceEnfocado.focus();
   fallo.responder({ ok: false, status: 503 });
   await consulta;
   assert.match(aviso.textContent, /no se pudo actualizar.*vigencia/iu);
   assert.match(aviso.textContent, /última consulta exitosa/iu);
   assert.match(campo('credenciales').children[0].textContent, /\(ACTIVE\)/u);
   assert.deepEqual(enlaces(), descargar(ids[0]));
+  assert.ok(document.activeElement === enlaceEnfocado, 'El error movió el foco de un enlace que sigue disponible');
 
   const recuperada = detener(ruta(0));
   const reintento = pulsar('btn-refrescar');
@@ -322,6 +347,66 @@ test('cada descarga tiene un nombre accesible distinto con el título y el forma
     assert.ok(nombre.includes(id));
     assert.ok(nombre.includes(enlace.textContent));
   }
+});
+
+for (const [formato, indice] of [['SVG', 0], ['JSON', 1]]) {
+  test(`Actualizar conserva el foco del ${formato} exacto al reordenar credenciales con el mismo título`, async () => {
+    const { campo, pulsar, detener, detenerCredenciales, elementosDescarga } = await preparar(`foco-${formato}`);
+    const inicial = detenerCredenciales(0);
+    const primera = pulsar('btn-refrescar');
+    await inicial.iniciada;
+    inicial.responder(...ids);
+    await primera;
+
+    campo('btn-refrescar').focus();
+    const pendiente = detener(ruta(0));
+    const actualizacion = pulsar('btn-refrescar');
+    await pendiente.iniciada;
+    const anterior = elementosDescarga()[indice];
+    anterior.focus();
+
+    const reordenadas = credenciales(ids[1], ids[0]);
+    for (const credencial of reordenadas.credentials) credencial.degree = 'Nuevo título sintético';
+    reordenadas.credentials[1].status = 'REVOKED';
+    pendiente.responder(respuesta(reordenadas));
+    await actualizacion;
+
+    const esperado = elementosDescarga()[indice + 2];
+    assert.equal(esperado.href, anterior.href);
+    assert.match(esperado.getAttribute('aria-label'), /Nuevo título sintético/u);
+    assert.match(campo('credenciales').children[1].textContent, /\(REVOKED\)/u);
+    assert.ok(document.activeElement === esperado,
+      `Foco esperado en ${esperado.href}, actual: ${document.activeElement.href ?? document.activeElement.etiqueta}`);
+  });
+
+  test(`Actualizar devuelve el foco al control si desaparece el enlace ${formato}`, async () => {
+    const { campo, pulsar, detener, elementosDescarga } = await preparar(`foco-sin-${formato}`);
+    const pendiente = detener(ruta(0));
+    const actualizacion = pulsar('btn-refrescar');
+    await pendiente.iniciada;
+    elementosDescarga()[indice].focus();
+
+    const restantes = formato === 'SVG' ? credenciales(...ids) : credenciales(ids[1]);
+    restantes.credentials[0].openbadge_available = false;
+    pendiente.responder(respuesta(restantes));
+    await actualizacion;
+
+    assert.ok(document.activeElement === campo('btn-refrescar'),
+      `Foco esperado en Actualizar, actual: ${document.activeElement.href ?? document.activeElement.etiqueta}`);
+  });
+}
+
+test('Actualizar respeta el foco que el estudiante movió fuera de las descargas', async () => {
+  const { campo, pulsar, detenerCredenciales, elementosDescarga } = await preparar('foco-externo');
+  elementosDescarga()[0].focus();
+  const pendiente = detenerCredenciales(0);
+  const actualizacion = pulsar('btn-refrescar');
+  await pendiente.iniciada;
+  const externo = campo('llave-import');
+  externo.focus();
+  pendiente.responder(ids[0]);
+  await actualizacion;
+  assert.ok(document.activeElement === externo, 'Una lectura vigente tomó el foco de un campo externo');
 });
 
 test('reemplazar invalida una apertura anterior sin cambiar la copia guardada', async () => {

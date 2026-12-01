@@ -126,7 +126,10 @@ async function refrescar() {
   try {
     const c = await obtener(`/credentials/student/${consultada}`);
     if (lectura !== ultimaLecturaCuenta) return;
-    $('credenciales').replaceChildren(...c.credentials.map((x) => {
+    const lista = $('credenciales');
+    const foco = document.activeElement;
+    const descargaActiva = foco?.href && lista.contains(foco) ? foco.href : null;
+    lista.replaceChildren(...c.credentials.map((x) => {
       const fila = li(`${x.degree || x.credential_id} (${x.status || ''}) `);
       const identificador = `ID ${x.credential_id}`;
       const referencia = x.degree ? `${x.degree} (${identificador})` : identificador;
@@ -145,6 +148,11 @@ async function refrescar() {
       fila.append(enlace);
       return fila;
     }));
+    if (descargaActiva) {
+      const descarga = Array.from(lista.querySelectorAll('a[href]'))
+        .find((enlace) => enlace.href === descargaActiva);
+      (descarga ?? $('btn-refrescar')).focus();
+    }
     $('credenciales-estado').textContent = '';
   } catch {
     if (lectura !== ultimaLecturaCuenta) return;
