@@ -34,7 +34,7 @@ function elemento() {
   };
 }
 
-async function preparar(caso) {
+async function preparar(caso, conSubtle = true) {
   const elementos = new Map();
   function campo(id) {
     if (!elementos.has(id)) elementos.set(id, elemento());
@@ -67,7 +67,7 @@ async function preparar(caso) {
     return Uint8Array.from(createHash('sha256').update(bytes).digest()).buffer;
   };
   Object.defineProperty(globalThis, 'crypto', {
-    configurable: true, value: { subtle: { digest } },
+    configurable: true, value: conSubtle ? { subtle: { digest } } : {},
   });
 
   await import('../../dashboard/static/kiosco.js?' + caso);
@@ -123,7 +123,7 @@ async function preparar(caso) {
     await esperar(() => revelados().length === paquete.revealed.length, 'Campos divulgados');
     assert.deepEqual(revelados(), lineas(paquete));
   }
-  return { campo, seleccionar, ver, comprobar, diferir, diferirHash, archivo, salida, subir, revelar, revelados };
+  return { campo, seleccionar, ver, comprobar, diferir, diferirHash, archivo, salida, subir, revelar, revelados, esperar };
 }
 
 test('al verificar otro diploma se retiran el archivo y los campos visibles de inmediato', async () => {
@@ -212,4 +212,13 @@ test('cargar otro archivo para el mismo diploma sustituye la selección pendient
   anterior.resolver(JSON.stringify(a.paquete));
   await siguienteTurno();
   assert.deepEqual(kiosco.revelados(), lineas(a.otro));
+});
+
+test('en HTTP local se comprueban la inclusión y una divulgación sin crypto.subtle', async () => {
+  const kiosco = await preparar('http', false);
+  kiosco.seleccionar(a.id);
+  await kiosco.esperar(() => kiosco.campo('prueba').textContent !== '', 'Resultado de la prueba en HTTP');
+  kiosco.comprobar(a.id);
+  assert.equal(kiosco.salida.textContent, '');
+  await kiosco.revelar(a.paquete);
 });

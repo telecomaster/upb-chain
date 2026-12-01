@@ -7,7 +7,7 @@ import { secp, sha256 as sha256Bytes } from './vendor/noble-secp256k1.bundle.js'
 import { txId, signingMessage, addressFromPublicKey, canonical, fromHex } from './wallet-core.js';
 
 const enc = new TextEncoder();
-const subtle = globalThis.crypto.subtle;
+const subtle = globalThis.crypto?.subtle;
 
 function aHex(buf) {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -19,7 +19,9 @@ function deHex(h) {
   return out;
 }
 export async function sha256Hex(bytes) {
-  return aHex(await subtle.digest('SHA-256', bytes));
+  // En la LAN por HTTP el navegador puede no ofrecer Web Crypto.
+  if (subtle) return aHex(await subtle.digest('SHA-256', bytes));
+  return aHex(sha256Bytes(bytes));
 }
 const sha256Texto = (t) => sha256Hex(enc.encode(t));
 
