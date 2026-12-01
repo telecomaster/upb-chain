@@ -2031,14 +2031,23 @@ async def block_certificate(index: int, node: NodeState = Depends(get_node)):
             "commits": commits}
 
 
+def _listado_credenciales_emisor(node: NodeState, address: str) -> list[dict]:
+    cadena = node.blockchain
+    with cadena._lock:
+        estado = _credentials(node)
+        altura = cadena.height
+        pendientes = tuple(cadena.mempool)
+    movimientos_pendientes = (tx.to_dict() for tx in pendientes)
+    return [
+        estado.credential_summary(cid, altura, pending=movimientos)
+        for cid, movimientos in estado.issuer_credential_entries(address, movimientos_pendientes)
+    ]
+
+
 @router.get("/credentials/issuer/{address}")
 async def get_issuer_credentials(address: str, node: NodeState = Depends(get_node)):
     """Credenciales de un emisor (confirmadas y pendientes), solo resumen público."""
-    pending, state = node.blockchain.pending_dicts(), _credentials(node)
-    items = [
-        state.credential_summary(cid, node.blockchain.height, pending=movements)
-        for cid, movements in state.issuer_credential_entries(address, pending)
-    ]
+    items = await asyncio.to_thread(_listado_credenciales_emisor, node, address)
     return {"issuer_address": address, "count": len(items), "credentials": items}
 
 
