@@ -163,6 +163,8 @@ Flujos de trabajo y orden de dependencias:
 - [x] **P1-1 PBFT real.** *(4 réplicas, 2 por RPi, f=1; variante textual de Castro & Liskov: el PRE-PREPARE cuenta como voto del primario; certificado de commit 2f+1 en la tabla `certificates`; ver `docs/arquitectura.md` §4; carrera PoW vs PBFT medida en un portátil en `docs/experimentos/carrera_consensos.md`)* Switch `CONSENSUS=pow|pbft`, réplicas desde configuración, mensajes
   firmados por nodo, el primario cuenta su PREPARE, VIEW-CHANGE real, commit tras 2f+1. Con 2 nodos
   f=0: usar 4 réplicas (2 por RPi o una PC de laboratorio) para tolerar 1 falla.
+  - [x] La prueba multinodo de recuperación por `CERT_REPLY` aísla la descarga por lotes
+    en el primario y comprueba el certificado, la vista y el siguiente bloque (#23).
 - [x] **P1-2 Datos personales fuera de la cadena.** *(raíz Merkle de campos con sal en `fields_root`; divulgación selectiva; ver `docs/contratos.md`; cambio de consenso: borrar `data/chain`)* Hoy nombre y nota quedan en claro en un registro
   inmutable. En cadena solo hash con sal (o raíz Merkle de campos con sal); el estudiante revela lo
   que quiera. Paso previo a ZKP.

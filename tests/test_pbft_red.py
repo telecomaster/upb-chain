@@ -318,11 +318,14 @@ def test_llave_de_replica_que_no_coincide_da_error_de_configuracion(tmp_path):
                  pbft_replicas_file=str(tmp_path / "no_existe.json"))
 
 
-def test_primario_que_pierde_los_commit_se_pone_al_dia_por_la_red(red):
+def test_primario_que_pierde_los_commit_se_pone_al_dia_por_la_red(red, monkeypatch):
     """Regresión: el primario r0 pierde todos los COMMIT de la altura 1. Antes esperaba la
     sincronización periódica (~15 s) y lanzaba cambios de vista solitarios; ahora pide el
     certificado de commit (CERT-REQUEST) y se pone al día sin cambiar de vista."""
     p2p0 = red.nodo("r0").p2p
+    # Este caso mide CERT_REPLY. Una descarga por lotes iniciada durante el saludo
+    # también podría incorporar el bloque, pero no incrementaría el contador PBFT.
+    monkeypatch.setattr(p2p0, "sync_with", lambda peer_address: False)
     entrega = p2p0.on_pbft_message
 
     def sin_commits(m):
