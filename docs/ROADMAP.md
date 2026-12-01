@@ -205,6 +205,9 @@ Flujos de trabajo y orden de dependencias:
   `pytest-cov` > 80 %. La semilla se revalidó en ambos equipos. El [informe de hardware](benchmark_hardware.md)
   recoge tres corridas controladas por Pi con los servicios detenidos y carga inicial inferior a
   0,5, además de las seis corridas de referencia.
+  - [x] **Concurrencia del benchmark criptográfico.** `GET /security/crypto-benchmark` ejecuta
+    una medición activa por nodo fuera del ciclo de la API. Una segunda petición recibe 503 con
+    `Retry-After: 1`, incluso si el primer cliente cancela antes de que termine el cálculo.
 - [x] **P1-11 Errores del simulador.** Con 50 % el reorg siempre ocurre pero se reporta
   `success=False` (usa `> 0.5`); el génesis infla el tiempo promedio de bloque.
 - [x] **P1-12 Tokens y insignias para estudiantes.** TXs `TOKEN_MINT` (solo emisores, con `reason`,

@@ -205,6 +205,7 @@ class NodeState:
     events: EventBus                   # P2-7: bus de eventos para GET /events
     counters: EventCounters = field(default_factory=EventCounters)   # P2-10
     analytics_lock: threading.Lock = field(default_factory=threading.Lock)
+    crypto_benchmark_lock: threading.Lock = field(default_factory=threading.Lock)
     _bloques_vistos: deque = field(default_factory=lambda: deque(maxlen=64))   # hashes ya vistos por el detector
     _bloques_vistos: deque = field(default_factory=lambda: deque(maxlen=64))   # hashes ya vistos por el detector
     # P1-1: en modo pbft, la lista de réplicas; ``pbft`` solo si este nodo es réplica
@@ -2487,9 +2488,35 @@ async def attack_simulation(node: NodeState = Depends(get_node)):
     )
 
 
-@router.get("/security/crypto-benchmark")
-async def crypto_benchmark():
-    return benchmark_crypto(iterations=5000)
+def _ejecutar_benchmark_criptografico(node: NodeState) -> dict:
+    try:
+        return benchmark_crypto(iterations=5000)
+    finally:
+        # La petición puede cancelarse antes de que el trabajo termine.
+        node.crypto_benchmark_lock.release()
+
+
+def _registrar_error_benchmark_criptografico(trabajo: asyncio.Future) -> None:
+    if not trabajo.cancelled() and (error := trabajo.exception()) is not None:
+        logger.error("Falló el benchmark criptográfico tras cancelarse la solicitud", exc_info=error)
+
+
+@router.get("/security/crypto-benchmark",
+            responses={503: {"description": "Ya hay un benchmark criptográfico en curso"}})
+async def crypto_benchmark(node: NodeState = Depends(get_node)):
+    ocupado = "Ya hay un benchmark criptográfico en curso"
+    if not node.crypto_benchmark_lock.acquire(blocking=False):
+        raise HTTPException(503, ocupado, headers={"Retry-After": "1"})
+    try:
+        trabajo = asyncio.get_running_loop().run_in_executor(None, _ejecutar_benchmark_criptografico, node)
+    except Exception:
+        node.crypto_benchmark_lock.release()
+        raise
+    try:
+        return await asyncio.shield(trabajo)
+    except asyncio.CancelledError:
+        trabajo.add_done_callback(_registrar_error_benchmark_criptografico)
+        raise
 
 
 @router.get("/security/hardening")
