@@ -39,7 +39,7 @@ import hashlib
 import json
 import logging
 import time
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,7 +100,9 @@ class ContextoTx:
     direcciones nuevas aparecieron. `features()` es de sólo lectura; `observe()` registra.
     """
 
-    def __init__(self, ventana: float = VENTANA_CONTEXTO):
+    def __init__(self, ventana: float = VENTANA_CONTEXTO, *, indexar: bool = False):
+        # Solo el entrenamiento usa una instancia privada con conteos de la ventana.
+        self._conteos = (Counter[str](), Counter[str]()) if indexar else None
         self.ventana = ventana
         self._recientes: Deque[Tuple[float, str, str]] = deque()   # (ts, sender, hash payload)
         self._nuevos: Deque[float] = deque()                       # ts de primeras apariciones
@@ -109,7 +111,13 @@ class ContextoTx:
     def _purgar(self, ahora: float) -> None:
         lim = ahora - self.ventana
         while self._recientes and self._recientes[0][0] < lim:
-            self._recientes.popleft()
+            _, sender, huella = self._recientes.popleft()
+            if self._conteos is not None:
+                emisores, payloads = self._conteos
+                for conteos, clave in ((emisores, sender), (payloads, huella)):
+                    conteos[clave] -= 1
+                    if conteos[clave] == 0:
+                        del conteos[clave]
         while self._nuevos and self._nuevos[0] < lim:
             self._nuevos.popleft()
 
@@ -118,8 +126,13 @@ class ContextoTx:
         self._purgar(ahora)
         sender = tx.get("sender", "")
         h = _hash_payload(tx.get("payload", {}))
-        sender_rate = sum(1 for _, s, _ in self._recientes if s == sender)
-        repeats = sum(1 for _, _, ph in self._recientes if ph == h)
+        if self._conteos is None:
+            sender_rate = sum(1 for _, s, _ in self._recientes if s == sender)
+            repeats = sum(1 for _, _, ph in self._recientes if ph == h)
+        else:
+            emisores, payloads = self._conteos
+            sender_rate = emisores[sender]
+            repeats = payloads[h]
         es_nuevo = 0 if sender in self._vistos else 1
         return [sender_rate, repeats, len(self._nuevos) + es_nuevo, es_nuevo]
 
@@ -130,7 +143,12 @@ class ContextoTx:
         if sender not in self._vistos:
             self._vistos.add(sender)
             self._nuevos.append(ahora)
-        self._recientes.append((ahora, sender, _hash_payload(tx.get("payload", {}))))
+        huella = _hash_payload(tx.get("payload", {}))
+        self._recientes.append((ahora, sender, huella))
+        if self._conteos is not None:
+            emisores, payloads = self._conteos
+            emisores[sender] += 1
+            payloads[huella] += 1
 
 
 def resumen_explicacion(explicacion: List[dict], is_anomaly: bool) -> str:
@@ -231,7 +249,7 @@ class TransactionAnomalyDetector:
             logger.warning("Datos insuficientes para entrenamiento (mínimo %d)", self.MIN_SAMPLES)
             return {"trained": False, "reason": "insufficient_data", "min_samples": self.MIN_SAMPLES,
                     "samples": len(transactions)}
-        ctx = ContextoTx()
+        ctx = ContextoTx(indexar=True)
         features = []
         for tx in sorted(transactions, key=lambda t: t.get("timestamp", 0)):
             features.append(self.extract_features(tx, ctx))

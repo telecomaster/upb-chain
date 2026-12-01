@@ -174,6 +174,9 @@ Flujos de trabajo y orden de dependencias:
     de la API. El nodo conserva el modelo anterior hasta guardar el nuevo y mantiene el contexto
     de las transacciones recibidas durante el ajuste. Si el cliente cancela, el trabajo conserva
     el cupo hasta terminar.
+  - [x] **Ventana histórica de entrenamiento.** El ajuste cuenta los emisores y los contenidos
+    repetidos al incorporar o retirar transacciones de la ventana. Conserva el orden de los empates,
+    el límite inclusivo de 60 segundos y el uso exclusivo de transacciones confirmadas.
   - [x] **Memoria de analítica.** El informe libera las vistas de bloques al responder.
     Tras una reorganización, el siguiente informe refleja la rama canónica.
   - [x] **Vista de bloques para analítica.** El informe toma la marca temporal y las transacciones
