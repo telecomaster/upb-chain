@@ -222,6 +222,8 @@ Flujos de trabajo y orden de dependencias:
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
   - [x] **Paginación del explorador.** La consulta descendente selecciona solo la página
     pedida antes de invertir su orden y obtiene el total de la misma lista de bloques.
+  - [x] **Conteo de transacciones.** `/stats` obtiene el total confirmado, incluido el génesis,
+    del índice en memoria. La altura, la punta y el conteo se leen juntos fuera del ciclo de la API.
 - [x] **P2-5** Dificultad por bits y elección de cadena por trabajo acumulado.
 - [x] **P2-6** Conexiones persistentes con TLS mutuo y lista blanca de nodos. Hecho: una conexión larga por par y canal (`ctl`/`pbft`) con reconexión con backoff; `P2P_TLS=on` (TLS 1.3, `CERT_REQUIRED` en ambos lados, identidad = CN) con CA privada (`scripts/crear_ca.py`, `scripts/emitir_cert_nodo.py`, `security/pki.py`) y `P2P_ALLOWLIST` (en pbft, por defecto los ids de las réplicas; sin TLS solo avisa). Sin CRL. Ver `docs/arquitectura.md` §4.8 y README.
 - [x] **P2-7** Dashboard en vivo por WebSocket/SSE con progreso de minado (`mine_async_friendly`).

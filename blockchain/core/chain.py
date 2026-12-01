@@ -915,15 +915,17 @@ class Blockchain:
                                                TransactionType.CREDENTIAL_ISSUE.value)]
 
     def get_stats(self) -> dict:
-        total_tx = self.store.count_txs()
-        return {
-            "height": self.height,
-            "total_blocks": len(self.chain),
-            "total_transactions": total_tx,
-            "pending_transactions": len(self.mempool),
-            "last_block_hash": self.last_block.hash,
-            "last_block_time": self.last_block.header.timestamp,
-        }
+        with self._lock:
+            tip = self.last_block
+            return {
+                "height": self.height,
+                "total_blocks": len(self.chain),
+                # El conjunto incluye None por la única TX del génesis, que no tiene ID.
+                "total_transactions": len(self._confirmed_ids),
+                "pending_transactions": len(self.mempool),
+                "last_block_hash": tip.hash,
+                "last_block_time": tip.header.timestamp,
+            }
 
     # ── Nuevos métodos de consulta ────────────────────────────────────────────
 
