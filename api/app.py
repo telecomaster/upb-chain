@@ -2042,11 +2042,15 @@ async def get_issuer_credentials(address: str, node: NodeState = Depends(get_nod
     return {"issuer_address": address, "count": len(items), "credentials": items}
 
 
-@router.get("/credentials/{credential_id}/history")
-async def credential_history(credential_id: str, node: NodeState = Depends(get_node)):
-    """Historial: emitida en el bloque X, revocada en el bloque Y (derivado del contrato)."""
-    r = _credentials(node).credential_summary(credential_id, node.blockchain.height,
-                                          pending=node.blockchain.pending_dicts())
+def _historial_credencial(node: NodeState, credential_id: str) -> dict:
+    cadena = node.blockchain
+    with cadena._lock:
+        credenciales = _credentials(node)
+        altura = cadena.height
+        pendientes = tuple(cadena.mempool)
+    r = credenciales.credential_summary(
+        credential_id, altura, pending=(tx.to_dict() for tx in pendientes),
+    )
     if r["status"] == "NOT_FOUND":
         raise HTTPException(404, "Credencial no encontrada")
     if r["block_index"] is not None:
@@ -2059,6 +2063,12 @@ async def credential_history(credential_id: str, node: NodeState = Depends(get_n
     elif r["pending_revocation"]:
         eventos.append({"event": "REVOKE_PENDING", "block": None, "tx_id": None})
     return {**r, "events": eventos}
+
+
+@router.get("/credentials/{credential_id}/history")
+async def credential_history(credential_id: str, node: NodeState = Depends(get_node)):
+    """Historial: emitida en el bloque X, revocada en el bloque Y (derivado del contrato)."""
+    return await asyncio.to_thread(_historial_credencial, node, credential_id)
 
 
 @router.get("/credentials/student/{address}")

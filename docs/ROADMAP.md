@@ -182,6 +182,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] El listado del emisor agrupa las emisiones y revocaciones pendientes por credencial
     en una pasada y conserva el orden y la vigencia del resumen.
   - [x] El detalle de bloques y la lista de transacciones pendientes muestran los campos canónicos de cada transacción como texto del DOM.
+  - [x] El historial mantiene disponible la API mientras espera el candado de la cadena.
+    Los datos de la credencial y los eventos corresponden a la misma vista.
 - [x] **P1-5 Monitor de seguridad conectado.** Llamar `on_block`, `on_invalid_block`,
   `on_chain_reorg`, `on_unknown_peer`; aplicar (no solo alertar) el límite de 100 TX/min; alertas en
   vivo en el dashboard.
