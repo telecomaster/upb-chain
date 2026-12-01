@@ -152,6 +152,9 @@ Flujos de trabajo y orden de dependencias:
   ataques etiquetados; reportar precisión/recall/F1/AUC vs heurística; persistir el modelo (joblib);
   corregir la regla `hour > 23` (nunca se cumple); quitar el efecto colateral de `GET /blocks/{i}`;
   anomalías → alertas del monitor.
+  - [x] **Recorrido de transacciones en analítica.** El informe calcula la distribución por tipo,
+    los remitentes principales y el resumen de credenciales en una pasada por las transacciones
+    de cada bloque. Conserva el orden de los empates y el contador local de verificaciones.
   - [x] **Concurrencia de analítica.** `GET /ai/analytics` admite un informe activo por nodo y
     responde 503 con `Retry-After: 1` mientras está ocupado. El informe se arma fuera del ciclo de
     la API con una vista coherente de bloques y emisores. La regresión comprueba que `/health`

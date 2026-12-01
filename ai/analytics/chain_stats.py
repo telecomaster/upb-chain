@@ -57,10 +57,8 @@ class ChainAnalytics:
         report.total_transactions = sum(len(b.get("transactions", [])) for b in chain)
         report.avg_block_time_s = self._avg_block_time(chain)
         report.throughput_tps = self._compute_tps(chain)
-        report.tx_type_distribution = self._tx_type_distribution(chain)
-        report.top_senders = self._top_senders(chain, top_n=10)
+        self._summarize_transactions(report, chain, issuers or {}, local_verifications)
         report.daily_tx_counts = self._daily_counts(chain)
-        report.credential_stats = self._credential_stats(chain, issuers or {}, local_verifications)
         report.network_health_score = self._health_score(report)
         report.recommendations = self._generate_recommendations(report)
 
@@ -90,24 +88,6 @@ class ChainAnalytics:
         total_tx = sum(len(b.get("transactions", [])) for b in chain[1:])
         return round(total_tx / elapsed, 6)
 
-    def _tx_type_distribution(self, chain: List[dict]) -> dict:
-        counter: Counter = Counter()
-        for block in chain:
-            for tx in block.get("transactions", []):
-                tx_type = tx.get("type", "UNKNOWN")
-                counter[tx_type] += 1
-        total = sum(counter.values()) or 1
-        return {k: {"count": v, "pct": round(v / total * 100, 2)} for k, v in counter.most_common()}
-
-    def _top_senders(self, chain: List[dict], top_n: int = 10) -> List[Tuple[str, int]]:
-        counter: Counter = Counter()
-        for block in chain:
-            for tx in block.get("transactions", []):
-                sender = tx.get("sender", "")
-                if sender:
-                    counter[sender] += 1
-        return counter.most_common(top_n)
-
     def _daily_counts(self, chain: List[dict]) -> Dict[str, int]:
         daily: Dict[str, int] = defaultdict(int)
         for block in chain:
@@ -117,25 +97,37 @@ class ChainAnalytics:
             daily[day] += len(block.get("transactions", []))
         return dict(sorted(daily.items()))
 
-    def _credential_stats(self, chain: List[dict], issuers: Dict[str, str],
-                          local_verifications: Optional[int] = None) -> dict:
-        issued = revoked = 0
+    def _summarize_transactions(self, report: ChainReport, chain: List[dict],
+                                issuers: Dict[str, str], local_verifications: Optional[int]) -> None:
+        tx_types: Counter = Counter()
+        senders: Counter = Counter()
         institutions: Counter = Counter()
         programs: Counter = Counter()
+        issued = revoked = 0
 
         for block in chain:
             for tx in block.get("transactions", []):
-                tx_type = tx.get("type", "")
+                tx_type = tx.get("type", "UNKNOWN")
+                tx_types[tx_type] += 1
+                sender = tx.get("sender", "")
+                if sender:
+                    senders[sender] += 1
                 if tx_type == "CREDENTIAL_ISSUE":
                     issued += 1
                     payload = tx.get("payload", {})
                     # La institución no viaja en la TX: sale del registro de emisores.
-                    institutions[issuers.get(tx.get("sender", ""), "N/A")] += 1
+                    institutions[issuers.get(sender, "N/A")] += 1
                     programs[payload.get("program", "N/A")] += 1
                 elif tx_type == "CREDENTIAL_REVOKE":
                     revoked += 1
 
-        stats = {
+        total = sum(tx_types.values()) or 1
+        report.tx_type_distribution = {
+            tx_type: {"count": count, "pct": round(count / total * 100, 2)}
+            for tx_type, count in tx_types.most_common()
+        }
+        report.top_senders = senders.most_common(10)
+        report.credential_stats = {
             "issued": issued,
             "revoked": revoked,
             "active": issued - revoked,
@@ -144,8 +136,7 @@ class ChainAnalytics:
         }
         if local_verifications is not None:
             # Verificar es una lectura (GET), no una TX: esta cifra es solo de este nodo.
-            stats["local_verifications"] = local_verifications
-        return stats
+            report.credential_stats["local_verifications"] = local_verifications
 
     def _health_score(self, report: ChainReport) -> float:
         score = 1.0
