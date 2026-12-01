@@ -282,6 +282,9 @@ Flujos de trabajo y orden de dependencias:
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
   - [x] **Paginación del explorador.** La consulta descendente selecciona solo la página
     pedida antes de invertir su orden y obtiene el total de la misma lista de bloques.
+  - [x] **Reorganización confirmada y checkpoint del WAL.** Si falla el checkpoint de
+    mantenimiento, la API y SQLite conservan la rama ya confirmada y se publica su evento.
+    Un fallo dentro de la escritura conserva la rama anterior.
   - [x] **Conteo de transacciones.** `/stats` obtiene el total confirmado, incluido el génesis,
     del índice en memoria. La altura, la punta y el conteo se leen juntos fuera del ciclo de la API.
 - [x] **P2-5** Dificultad por bits y elección de cadena por trabajo acumulado.

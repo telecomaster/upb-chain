@@ -1143,8 +1143,6 @@ class Blockchain:
                            if self.consensus == "pbft" else None)
             try:
                 self.store.replace_from(fork, added, snapshot, added_certs)
-                if len(added) > 50:
-                    self.store.checkpoint()      # reorganización grande: acota el WAL
             except sqlite3.Error as e:
                 logger.exception("No se pudo guardar la reorganización en chain.db")
                 return False, f"Error de almacenamiento: {e}"
@@ -1171,6 +1169,12 @@ class Blockchain:
                 callback(fork, dropped, added)
             except Exception:
                 logger.exception("Error en un listener de on_chain_reorg")
+        if len(added) > 50:
+            # El reemplazo ya se confirmó. Acotar el WAL es mantenimiento.
+            try:
+                self.store.checkpoint()
+            except sqlite3.Error:
+                logger.warning("No se pudo compactar el WAL tras la reorganización", exc_info=True)
         return True, "OK"
 
     # ── Validación de la cadena candidata (completa o desde la bifurcación) ──
