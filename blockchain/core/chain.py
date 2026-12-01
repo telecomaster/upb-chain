@@ -1030,6 +1030,9 @@ class Blockchain:
 
     @property
     def total_work(self) -> int:
+        if self.consensus == "pbft":
+            # En PBFT todos los bloques validados, incluido el génesis, tienen dificultad 0.
+            return len(self.chain)
         return self.cumulative_work(self.chain)
 
     def add_reorg_listener(self, callback: Callable[[int, List[Block], List[Block]], None]) -> None:

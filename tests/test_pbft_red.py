@@ -12,7 +12,7 @@ import time
 import pytest
 from api.cliente_asgi import ClienteASGI
 
-from blockchain.consensus.pbft import PRE_PREPARE, sign_message
+from blockchain.consensus.pbft import COMMIT, PRE_PREPARE, sign_message
 from blockchain.core.block import Block, BlockHeader
 from blockchain.core.wallet import Wallet
 from tests.helpers import make_app
@@ -99,6 +99,54 @@ def red(tmp_path):
     red = RedPBFT(tmp_path)
     yield red
     red.cerrar()
+
+
+def test_metrics_pbft_cuenta_sin_recorrer_la_cadena(red, monkeypatch):
+    from api.app import create_app
+
+    app = red.apps["r0"]
+    nodo = red.nodo("r0")
+    cadena = nodo.blockchain
+    visitas = []
+    trabajo_bloque = cadena.block_work
+
+    def contar(bloque):
+        visitas.append(bloque.header.index)
+        return trabajo_bloque(bloque)
+
+    def comprobar_scrape(app, altura):
+        with monkeypatch.context() as parche:
+            parche.setattr(type(cadena), "block_work", staticmethod(contar))
+            respuesta = ClienteASGI(app).get("/metrics")
+        assert respuesta.status_code == 200
+        lineas = respuesta.text.splitlines()
+        assert f"upb_chain_height {altura}.0" in lineas
+        assert f"upb_chain_work {altura + 1}.0" in lineas
+
+    try:
+        comprobar_scrape(app, 0)
+        for altura in (1, 2):
+            bloque = cadena.create_candidate_block()
+            assert bloque.header.difficulty == bloque.header.nonce == 0
+            certificado = {"view": 0, "seq": altura, "digest": bloque.hash, "commits": [
+                sign_message({"replica": rid, "type": COMMIT, "view": 0, "seq": altura,
+                              "digest": bloque.hash}, billetera.private_key_hex)
+                for rid, billetera in zip(red.ids[:3], red.wallets[:3])
+            ]}
+            assert not cadena.add_block(bloque)[0]
+            comprobar_scrape(app, altura - 1)
+            assert cadena.add_block(bloque, certificado) == (True, "OK")
+            comprobar_scrape(app, altura)
+    finally:
+        cadena.close()
+
+    reabierta = create_app(nodo.settings)
+    try:
+        comprobar_scrape(reabierta, 2)
+    finally:
+        reabierta.state.node.blockchain.close()
+
+    assert visitas == []
 
 
 def _verificar_prueba_cli(c, tx_id, red, capsys):
