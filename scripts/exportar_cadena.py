@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -138,8 +139,20 @@ def main(argv=None) -> None:
         else:
             print(texto)
         return
-    with open(salida, "w", encoding="utf-8") as f:
-        f.write(texto)
+    try:
+        # Abrir sin truncar permite proteger también respaldos con nombres arbitrarios.
+        with open(salida, "a", encoding="utf-8") as f:
+            archivo = os.fstat(f.fileno())
+            if stat.S_ISREG(archivo.st_mode) and archivo.st_size:
+                with open(salida, "rb") as lectura:
+                    if not os.path.samestat(archivo, os.fstat(lectura.fileno())):
+                        parser.error("el destino de exportación cambió durante la apertura")
+                    if lectura.read(16) == b"SQLite format 3\x00":
+                        parser.error("el destino de exportación contiene una base SQLite")
+                f.truncate(0)
+            f.write(texto)
+    except OSError as e:
+        parser.exit(1, f"No se pudo escribir la exportación: {e}\n")
     # Una consola con alfabeto limitado puede representar parte de la ruta con escapes.
     codificacion = sys.stdout.encoding or "utf-8"
     ruta_visible = str(salida).encode(codificacion, errors="backslashreplace").decode(codificacion)
