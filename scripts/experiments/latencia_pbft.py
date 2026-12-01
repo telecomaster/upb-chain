@@ -1,0 +1,509 @@
+"""Compara confirmación PBFT con y sin analítica, en dos redes desechables de loopback.
+
+Uso: python scripts/experiments/latencia_pbft.py base.json analitica.json --votes 2
+Cada JSON contiene genesis_hash, transfer_network_id (upb-bench-<fase>:pbft),
+transfer_activation_height (entero), p2p_tls ("on" u "off") y replicas. Indicar
+cuatro réplicas en el orden PBFT, cada una con id, url (http://127.0.0.1:puerto),
+address (127.0.0.1:puerto P2P) y public_key (hexadecimal). Preparar directorios
+de datos, identidades, llaves, dominios y puertos exclusivos para cada red.
+
+La latencia en milisegundos incluye la admisión y el sondeo hasta recibir las cuatro
+pruebas de inclusión. La métrica certificada exige además el cuórum PBFT válido.
+La salida JSON agrega conteos y mediana/p95 por fase sin incluir el manifiesto.
+"""
+import argparse
+import asyncio
+from collections import Counter
+import json
+import math
+from pathlib import Path
+import re
+import statistics
+import sys
+from time import perf_counter
+
+import httpx
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from blockchain.core.merkle import MerkleTree, leaf_hash
+from blockchain.core.transaction import Transaction, TransactionType
+from blockchain.core.wallet import Wallet
+from scripts.verificar_prueba import verificar, verificar_certificado
+
+REPLICAS = 4
+MAX_VOTOS = 8
+MAX_LECTURAS = 400
+MAX_CUERPO = 2 * 1024 * 1024
+MAX_MANIFIESTO = 32 * 1024
+LIMITE_HTTP = 1.0
+LIMITE_PREFLIGHT = 5.0
+SONDEO = 0.5
+
+
+class BenchmarkError(RuntimeError):
+    """La configuración o una comprobación del ensayo no coincide con lo esperado."""
+
+
+def _exigir(condicion, mensaje):
+    if not condicion:
+        raise BenchmarkError(mensaje)
+
+
+def _igual(real, esperado):
+    return type(real) is type(esperado) and real == esperado
+
+
+def _campos(datos, mensaje, **esperados):
+    _exigir(all(_igual(datos.get(k), v) for k, v in esperados.items()), mensaje)
+
+
+def _puerto(valor, prefijo):
+    patron = re.escape(prefijo) + r"127\.0\.0\.1:([1-9][0-9]{0,4})"
+    resultado = re.fullmatch(patron, valor) if isinstance(valor, str) else None
+    _exigir(resultado and int(resultado[1]) <= 65535, "Se requiere una dirección loopback explícita")
+    return int(resultado[1])
+
+
+def _normalizar(manifiesto):
+    _exigir(isinstance(manifiesto, dict), "Manifiesto inválido")
+    genesis = manifiesto.get("genesis_hash")
+    _exigir(isinstance(genesis, str) and re.fullmatch(r"[a-f0-9]{64}", genesis), "Génesis inválido")
+    dominio = manifiesto.get("transfer_network_id")
+    _exigir(isinstance(dominio, str) and re.fullmatch(r"upb-bench-[a-z0-9-]{1,40}:pbft", dominio),
+            "Dominio del ensayo inválido")
+    altura = manifiesto.get("transfer_activation_height")
+    _exigir(type(altura) is int and altura >= 0, "Activación inválida")
+    tls = manifiesto.get("p2p_tls")
+    _exigir(tls in ("off", "on"), "Política TLS inválida")
+    replicas = manifiesto.get("replicas")
+    _exigir(isinstance(replicas, list) and len(replicas) == REPLICAS,
+            "Se requieren cuatro réplicas")
+    puertos = set()
+    ids = set()
+    llaves = set()
+    copia = []
+    for replica in replicas:
+        _exigir(isinstance(replica, dict), "Réplica inválida")
+        api = _puerto(replica.get("url"), "http://")
+        p2p = _puerto(replica.get("address"), "")
+        rid = replica.get("id")
+        pk = replica.get("public_key")
+        _exigir(isinstance(rid, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", rid), "ID inválido")
+        _exigir(isinstance(pk, str) and re.fullmatch(r"(?:[a-fA-F0-9]{2}){1,256}", pk),
+                "Llave PBFT inválida")
+        _exigir(api != p2p and not {api, p2p} & puertos and rid not in ids
+                and pk.lower() not in llaves, "Réplica, llave o puerto repetido")
+        puertos.update((api, p2p))
+        ids.add(rid)
+        llaves.add(pk.lower())
+        copia.append({k: replica[k] for k in ("id", "url", "address", "public_key")})
+    datos = {"genesis_hash": genesis, "transfer_network_id": dominio,
+             "transfer_activation_height": altura, "p2p_tls": tls, "replicas": copia}
+    return datos, puertos, ids, llaves
+
+
+class _HTTP:
+    """Cliente con plazo total por consulta y límite de lecturas por fase."""
+
+    def __init__(self, cliente):
+        self.cliente = cliente
+        self.lecturas = 0
+
+    async def pedir(self, replica, ruta, *, tx=None, estados=(200,), sin_cuerpo=False):
+        metodo = "GET" if tx is None else "POST"
+        if metodo == "GET":
+            _exigir(self.lecturas < MAX_LECTURAS, "Presupuesto de lecturas agotado")
+            self.lecturas += 1
+        # No propagar el origen, la carga ni la respuesta cruda a la salida.
+        try:
+            async with asyncio.timeout(LIMITE_HTTP):
+                async with self.cliente.stream(metodo, replica["url"] + ruta, json=tx) as respuesta:
+                    status = respuesta.status_code
+                    if status not in estados or status != 200 or sin_cuerpo:
+                        return status, None
+                    _exigir(respuesta.headers.get("content-encoding", "identity") == "identity",
+                            "Codificación de respuesta inesperada")
+                    cuerpo = bytearray()
+                    async for trozo in respuesta.aiter_bytes(chunk_size=64 * 1024):
+                        _exigir(len(cuerpo) + len(trozo) <= MAX_CUERPO, "Respuesta JSON demasiado grande")
+                        cuerpo.extend(trozo)
+                    datos = json.loads(cuerpo)
+                    _exigir(isinstance(datos, dict), "Respuesta JSON inválida")
+                    return status, datos
+        except (httpx.RequestError, TimeoutError):
+            return None, None
+        except (ValueError, UnicodeError):
+            raise BenchmarkError("Respuesta JSON inválida") from None
+
+    async def get(self, replica, ruta):
+        estado, datos = await self.pedir(replica, ruta)
+        _exigir(estado == 200, f"Falló GET {ruta.split('?')[0]}")
+        return datos
+
+
+def _salud(datos, manifiesto, replica):
+    _campos(datos, "Salud o identidad inesperada", status="ok", node_id=replica["id"],
+            genesis_hash=manifiesto["genesis_hash"], transfer_network_id=manifiesto["transfer_network_id"],
+            transfer_activation_height=manifiesto["transfer_activation_height"],
+            consensus="pbft", p2p_tls=manifiesto["p2p_tls"], authority_key_loaded=False)
+    altura = datos.get("height")
+    _exigir(type(altura) is int and altura >= 0, "Altura inválida")
+    return altura
+
+
+def _consenso(datos, replicas, actual):
+    _campos(datos, "Réplica PBFT inesperada", mode="pbft", is_replica=True, replica_id=actual["id"],
+            last_committed_seq=0, n=REPLICAS, f=1, quorum=3, in_view_change=False)
+    vista = datos.get("view")
+    _exigir(type(vista) is int and vista >= 0, "Vista PBFT inválida")
+    # El conjunto PBFT ordena el primario por el número de vista.
+    primario = replicas[vista % REPLICAS]["id"]
+    _exigir(datos.get("primary") == primario, "Primario PBFT inesperado")
+    reales = datos.get("replicas")
+    _exigir(isinstance(reales, list) and len(reales) == REPLICAS,
+            "Conjunto PBFT inesperado")
+    for real, esperada in zip(reales, replicas):
+        _exigir(isinstance(real, dict), "Réplica PBFT inválida")
+        rid = esperada["id"]
+        _campos(real, "Conjunto PBFT inesperado", id=rid, address=esperada["address"],
+                public_key=esperada["public_key"], self=rid == actual["id"],
+                primary=rid == primario)
+    return vista
+
+
+def _red(datos, replicas, actual):
+    _campos(datos, "Topología de red inesperada", node_id=actual["id"], address=actual["address"],
+            active_peers=REPLICAS - 1, total_peers=REPLICAS - 1)
+    pares = datos.get("peers")
+    _exigir(isinstance(pares, list) and len(pares) == REPLICAS - 1, "Pares inesperados")
+    esperados = {r["id"]: r["address"] for r in replicas if r != actual}
+    for par in pares:
+        _exigir(isinstance(par, dict) and isinstance(par.get("node_id"), str),
+                "Par inválido")
+        direccion = esperados.pop(par["node_id"], None)
+        _exigir(direccion is not None and par.get("is_active") is True
+                and par.get("host") == "127.0.0.1" and type(par.get("port")) is int
+                and f"127.0.0.1:{par['port']}" == direccion, "Par inactivo o ajeno al ensayo")
+
+
+async def _limpia(http, manifiesto, replica):
+    salud = await http.get(replica, "/health")
+    _exigir(_salud(salud, manifiesto, replica) == 0, "La red ya contiene bloques confirmados")
+    pendientes = await http.get(replica, "/transactions/pending")
+    _exigir(pendientes.get("transactions") == [], "La red ya contiene transacciones pendientes")
+
+
+async def _preflight(http, manifiesto):
+    replicas = manifiesto["replicas"]
+    vistas = set()
+    for replica in replicas:
+        await _limpia(http, manifiesto, replica)
+        vistas.add(_consenso(await http.get(replica, "/consensus"), replicas, replica))
+        _red(await http.get(replica, "/network"), replicas, replica)
+        genesis = await http.get(replica, "/blocks/0")
+        _exigir(isinstance(genesis.get("header"), dict), "Bloque génesis inválido")
+        _campos(genesis, "Bloque génesis inesperado", hash=manifiesto["genesis_hash"])
+        _campos(genesis["header"], "Bloque génesis inesperado", index=0)
+    _exigir(len(vistas) == 1, "Las réplicas discrepan sobre la vista inicial")
+    primario = replicas[vistas.pop() % REPLICAS]
+    rutas = (await http.get(primario, "/openapi.json")).get("paths")
+    requeridas = {"/transactions": "post", "/ai/analytics": "get",
+                  "/tx/{tx_id}/proof": "get", "/blocks/{index}/certificate": "get"}
+    _exigir(isinstance(rutas, dict) and all(
+        isinstance(rutas.get(ruta), dict) and metodo in rutas[ruta]
+        for ruta, metodo in requeridas.items()
+    ), "Perfil HTTP sin rutas necesarias para el ensayo")
+    return primario
+
+
+def _votos(cantidad):
+    votos = []
+    for _ in range(cantidad):
+        votante = Wallet.generate()
+        tx = Transaction(type=TransactionType.VOTE, sender=votante.address, recipient="VOTACION",
+                         payload={"election_id": "upb-bench-latencia", "choice": "A"}, nonce=1)
+        tx.sign(votante.private_key_hex)
+        votos.append(tx.to_dict())
+    return votos
+
+
+def _latencias(valores):
+    if not valores:
+        return {"mediana": None, "p95": None}
+    orden = sorted(valores)
+    return {"mediana": round(statistics.median(orden), 3),
+            "p95": round(orden[math.ceil(0.95 * len(orden)) - 1], 3)}
+
+
+async def _prueba(http, replica, tx_id):
+    estado, prueba = await http.pedir(replica, f"/tx/{tx_id}/proof", estados=(200, 404))
+    llegada = perf_counter()
+    _exigir(estado in (200, 404), "No se pudo leer una prueba Merkle")
+    return llegada, prueba
+
+
+async def _confirmar(http, replicas, tx_id, bloque, arbol, posicion):
+    indice = bloque["header"]["index"]
+    respuestas = await asyncio.gather(*(_prueba(http, replica, tx_id) for replica in replicas))
+    # La respuesta no informa el índice de la hoja. Derivar su camino del bloque.
+    hoja = arbol.leaves[posicion]
+    camino = arbol.proof(posicion)
+    for _, prueba in respuestas:
+        if prueba is None:
+            continue
+        try:
+            _campos(prueba, "Prueba para otra transacción o bloque", tx_id=tx_id, block_index=indice)
+            _campos(prueba, "Prueba Merkle no corresponde a la posición",
+                    leaf=hoja, proof=camino)
+            _exigir(not verificar(prueba, bloque, pbft=True), "Prueba Merkle inválida")
+        except (KeyError, TypeError, ValueError):
+            raise BenchmarkError("Prueba Merkle inválida") from None
+    if any(prueba is None for _, prueba in respuestas):
+        return None
+    return max(llegada for llegada, _ in respuestas)
+
+
+async def _certificado(http, primario, bloque, replicas):
+    altura = bloque["header"]["index"]
+    estado, cert = await http.pedir(primario, f"/blocks/{altura}/certificate", estados=(200, 404))
+    if estado == 404:
+        return False
+    _exigir(estado == 200, "No se pudo leer el certificado PBFT")
+    try:
+        _campos(cert, "Certificado para otra altura", index=altura, seq=altura)
+        vista = cert.get("view")
+        _exigir(type(vista) is int and vista >= 0, "Vista de certificado inválida")
+        _exigir(verificar_certificado(cert, bloque, replicas)[0], "Certificado PBFT inválido")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise BenchmarkError("Certificado PBFT inválido") from None
+    return True
+
+
+async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica):
+    replicas = manifiesto["replicas"]
+    iniciadas = {}
+    conteos = Counter()
+    consultas = Counter()
+    observadas = {}
+    certificadas = {}
+    fin_envios = asyncio.Event()
+    corte = asyncio.Event()
+    motivos = []
+    inicio = perf_counter()
+    fin = inicio + (len(votos) - 1) * intervalo + drenaje
+
+    async def consultar_analitica():
+        estado, _ = await http.pedir(primario, "/ai/analytics", estados=(200, 503), sin_cuerpo=True)
+        _exigir(estado in (200, 503), "Consulta de analítica fallida")
+        consultas[str(estado)] += 1
+
+    async def enviar(grupo):
+        analisis = []
+        try:
+            for turno, tx in enumerate(votos):
+                previsto = inicio + turno * intervalo
+                await asyncio.sleep(max(0, previsto - perf_counter()))
+                if corte.is_set():
+                    break
+                if perf_counter() >= min(previsto + intervalo, fin):
+                    continue
+                tx_id = tx["tx_id"]
+                iniciadas[tx_id] = (perf_counter(), tx)
+                if analitica and all(tarea.done() for tarea in analisis):
+                    analisis = [grupo.create_task(vigilar(consultar_analitica()))
+                                for _ in range(2)]
+                try:
+                    estado, admision = await http.pedir(primario, "/transactions", tx=tx)
+                except (BenchmarkError, asyncio.CancelledError):
+                    conteos["ambiguas"] += 1
+                    raise
+                if estado is None:
+                    conteos["ambiguas"] += 1
+                    raise BenchmarkError("No se pudo determinar si el POST fue admitido")
+                if estado != 200:
+                    conteos["rechazadas"] += 1
+                    raise BenchmarkError(f"Admisión HTTP {estado}")
+                if admision.get("status") != "pending" or admision.get("tx_id") != tx_id:
+                    conteos["ambiguas"] += 1
+                    raise BenchmarkError("Respuesta de admisión inesperada")
+                conteos["admitidas"] += 1
+        finally:
+            fin_envios.set()
+
+    async def leer_altura(replica):
+        return _salud(await http.get(replica, "/health"), manifiesto, replica)
+
+    async def observar():
+        alturas = [0] * REPLICAS
+        bloques = {}
+        arboles = {}
+        ubicaciones = {}
+        certificados = set()
+        sin_certificado = set()
+        proxima_red = inicio + 2
+        while perf_counter() < fin:
+            turno = perf_counter()
+            nuevas = await asyncio.gather(*(leer_altura(r) for r in replicas))
+            _exigir(all(vieja <= nueva <= len(iniciadas) for vieja, nueva in zip(alturas, nuevas)),
+                    "Retroceso de altura o actividad ajena al ensayo")
+            alturas = nuevas
+            if turno >= proxima_red:
+                for replica in replicas:
+                    _red(await http.get(replica, "/network"), replicas, replica)
+                proxima_red = turno + 2
+            for altura in range(len(bloques) + 1, min(alturas) + 1):
+                pagina = await http.get(primario, f"/blocks?order=asc&page={altura}&size=1")
+                lote = pagina.get("blocks")
+                _exigir(isinstance(lote, list) and len(lote) == 1 and isinstance(lote[0], dict),
+                        "Bloque confirmado ausente")
+                bloque = lote[0]
+                cabecera = bloque.get("header")
+                _exigir(isinstance(cabecera, dict), "Encabezado de bloque inválido")
+                anterior = manifiesto["genesis_hash"] if altura == 1 else bloques[altura - 1]["hash"]
+                _campos(cabecera, "Encabezado PBFT inesperado", index=altura, difficulty=0,
+                        nonce=0, previous_hash=anterior)
+                hash_bloque = bloque.get("hash")
+                _exigir(isinstance(hash_bloque, str) and re.fullmatch(r"[a-f0-9]{64}", hash_bloque),
+                        "Hash de bloque inválido")
+                txs = bloque.get("transactions")
+                _exigir(isinstance(txs, list) and 1 <= len(txs) <= len(votos), "Bloque inesperado")
+                for posicion, tx in enumerate(txs):
+                    _exigir(isinstance(tx, dict) and isinstance(tx.get("tx_id"), str),
+                            "Transacción de bloque inválida")
+                    tx_id = tx["tx_id"]
+                    _exigir(tx_id in iniciadas and tx == iniciadas[tx_id][1] and tx_id not in ubicaciones,
+                            "Transacción no coincide con el voto firmado del ensayo")
+                    ubicaciones[tx_id] = (altura, posicion)
+                bloques[altura] = bloque
+                arboles[altura] = MerkleTree.from_leaves(leaf_hash(tx) for tx in txs)
+
+            solicitados = set()
+            for tx_id, (altura, posicion) in ubicaciones.items():
+                if tx_id in certificadas:
+                    continue
+                bloque = bloques[altura]
+                if tx_id not in observadas:
+                    llegada = await _confirmar(http, replicas, tx_id, bloque,
+                                               arboles[altura], posicion)
+                    if llegada is None:
+                        continue
+                    observadas[tx_id] = (llegada - iniciadas[tx_id][0]) * 1000
+                if altura not in certificados and altura not in solicitados:
+                    solicitados.add(altura)
+                    if await _certificado(http, primario, bloque, replicas):
+                        certificados.add(altura)
+                    else:
+                        _exigir(altura not in sin_certificado, "Bloque sin certificado PBFT verificable")
+                        sin_certificado.add(altura)
+                if altura in certificados:
+                    certificadas[tx_id] = observadas[tx_id]
+            if fin_envios.is_set() and len(certificadas) == len(iniciadas):
+                break
+            await asyncio.sleep(max(0, min(turno + SONDEO, fin) - perf_counter()))
+
+    async def vigilar(corrutina):
+        try:
+            await corrutina
+        except BenchmarkError as error:
+            motivos.append(str(error))
+            corte.set()
+
+    try:
+        async with asyncio.timeout_at(asyncio.get_running_loop().time() + max(0, fin - perf_counter())):
+            async with asyncio.TaskGroup() as grupo:
+                grupo.create_task(vigilar(enviar(grupo)))
+                grupo.create_task(vigilar(observar()))
+    except TimeoutError:
+        motivos.append("Se agotó el plazo de observación")
+    completo = not motivos and len(certificadas) == len(votos)
+    if not completo and not motivos:
+        motivos.append("Quedaron turnos omitidos o votos sin confirmación certificada")
+    return {
+        "completo": completo, "motivo": motivos[0] if motivos else None,
+        "programadas": len(votos), "omitidas": len(votos) - len(iniciadas),
+        "intentadas": len(iniciadas), "admitidas": conteos["admitidas"],
+        "ambiguas": conteos["ambiguas"], "rechazadas": conteos["rechazadas"],
+        "observadas": len(observadas), "certificadas": len(certificadas),
+        "latencia_ms": _latencias(certificadas.values()),
+        "latencia_observada_ms": _latencias(observadas.values()),
+        "lecturas_analitica": dict(consultas), "lecturas_http": http.lecturas,
+    }
+
+
+async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, transport=None):
+    """Ejecuta dos fases aisladas y devuelve métricas agregadas."""
+    _exigir(type(votes) is int and 1 <= votes <= MAX_VOTOS, "Cantidad de votos fuera de rango")
+    _exigir(type(interval) in (int, float) and 0.5 <= interval <= 2,
+            "Intervalo entre votos fuera de rango")
+    _exigir(type(drain) in (int, float) and 1 <= drain <= 10, "Drenaje fuera de rango")
+    base, puertos_a, ids_a, llaves_a = _normalizar(baseline)
+    carga, puertos_b, ids_b, llaves_b = _normalizar(analytics)
+    _exigir(not (puertos_a & puertos_b or ids_a & ids_b or llaves_a & llaves_b)
+            and base["transfer_network_id"] != carga["transfer_network_id"],
+            "Las fases requieren despliegues desechables distintos")
+    for campo in ("genesis_hash", "transfer_activation_height", "p2p_tls"):
+        _exigir(base[campo] == carga[campo], "Las fases requieren parámetros equivalentes")
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, transport=transport,
+                                 headers={"Accept-Encoding": "identity"},
+                                 limits=httpx.Limits(max_connections=8)) as cliente:
+        try:
+            async with asyncio.timeout(2 * LIMITE_PREFLIGHT):
+                for manifiesto in (base, carga):
+                    await _preflight(_HTTP(cliente), manifiesto)
+        except TimeoutError:
+            raise BenchmarkError("Se agotó el plazo de comprobación inicial") from None
+        resultado = {"parametros": {"votos_por_fase": votes, "intervalo_s": interval,
+                                    "drenaje_s": drain, "sondeo_s": SONDEO,
+                                    "max_lecturas_por_fase": MAX_LECTURAS}}
+        try:
+            for fase, manifiesto in (("sin_analitica", base), ("con_analitica", carga)):
+                http = _HTTP(cliente)
+                try:
+                    async with asyncio.timeout(LIMITE_PREFLIGHT):
+                        # La vista puede cambiar mientras se ejecuta la otra fase.
+                        primario = await _preflight(http, manifiesto)
+                except TimeoutError:
+                    raise BenchmarkError("Se agotó el plazo de comprobación previa a la carga") from None
+                medicion = await _fase(http, manifiesto, primario, _votos(votes), interval, drain,
+                                       analitica=fase == "con_analitica")
+                resultado[fase] = medicion
+                if not medicion["completo"]:
+                    break
+        except BenchmarkError as error:
+            if "sin_analitica" not in resultado:
+                raise
+            resultado["motivo"] = str(error)
+        resultado["completo"] = resultado.get("con_analitica", {}).get("completo", False)
+        return resultado
+
+
+def _leer_manifiesto(ruta):
+    with ruta.open(encoding="utf-8") as archivo:
+        contenido = archivo.read(MAX_MANIFIESTO + 1)
+    _exigir(len(contenido) <= MAX_MANIFIESTO, "Manifiesto demasiado grande")
+    return json.loads(contenido)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("analytics", type=Path)
+    parser.add_argument("--votes", type=int, default=2)
+    parser.add_argument("--interval", type=float, default=1.0)
+    parser.add_argument("--drain", type=float, default=5.0)
+    args = parser.parse_args()
+    try:
+        base, carga = map(_leer_manifiesto, (args.baseline, args.analytics))
+        informe = asyncio.run(measure(base, carga, votes=args.votes, interval=args.interval, drain=args.drain))
+    except BenchmarkError as error:
+        parser.exit(1, f"{error}\n")
+    except (OSError, ValueError):
+        parser.exit(1, "No se pudieron leer los manifiestos\n")
+    print(json.dumps(informe, ensure_ascii=False))
+    return 0 if informe["completo"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

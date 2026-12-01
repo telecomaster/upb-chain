@@ -35,6 +35,11 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     firmados. Compara la mediana y el p95 con y sin consultas concurrentes de analítica.
     Con el entorno virtual activo, pruebe `python scripts/experiments/latencia_confirmacion.py --bloques 2
     --tx-por-bloque 2`. Sigue pendiente medir la confirmación sostenida en LAN.
+  - [x] **Arnés PBFT por HTTP en loopback.** `scripts/experiments/latencia_pbft.py` compara votos
+    sintéticos en dos redes desechables de cuatro réplicas, con y sin consultas de analítica.
+    Comprueba identidad, membresía y topología antes de escribir. Registra mediana y p95
+    hasta observar la prueba Merkle en las cuatro réplicas y exige un certificado PBFT válido.
+    La medición sostenida en LAN requiere una red desechable y una ventana de release.
   - [x] **Dependencias Python de Raspberry Pi OS Bookworm.** El instalador usa versiones y hashes
     fijados para ARM64 con CPython 3.11. La [guía de despliegue](despliegue_rpi.md#5-instalar-y-arrancar-las-réplicas-setup_rpish-una-vez-por-réplica)
     documenta el comando de actualización y la regeneración del archivo.
