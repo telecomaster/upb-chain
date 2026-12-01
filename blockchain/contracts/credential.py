@@ -169,15 +169,17 @@ class CredentialState:
         if credential.status == CredentialStatus.REVOKED:
             return _status("REVOKED", "REVOCADA", False,
                            f"Revocada: {credential.revocation_reason}", **common)
-        if not credential.is_valid:
-            return _status("EXPIRED", "EXPIRADA", False, "Credencial expirada", **common)
         revoke_pending = any(
             tx_type_of(tx) == TransactionType.CREDENTIAL_REVOKE.value
             and (tx.get("payload") or {}).get("credential_id") == credential_id
             for tx in pending
         )
-        return _status("CONFIRMED", "VÁLIDA", True, "Credencial válida y activa",
-                       pending_revocation=revoke_pending, **common)
+        if credential.is_valid:
+            return _status("CONFIRMED", "VÁLIDA", True, "Credencial válida y activa",
+                           pending_revocation=revoke_pending, **common)
+        if revoke_pending:
+            common["pending_revocation"] = True
+        return _status("EXPIRED", "EXPIRADA", False, "Credencial expirada", **common)
 
     def credential_summary(self, credential_id: str, height: int,
                            pending: Iterable[dict] = ()) -> dict:
