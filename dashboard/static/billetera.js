@@ -156,9 +156,10 @@ async function refrescar() {
     $('credenciales-estado').textContent = '';
   } catch {
     if (lectura !== ultimaLecturaCuenta) return;
-    $('credenciales-estado').textContent =
-      'No se pudo actualizar la vigencia de las credenciales. Los estados mostrados corresponden ' +
-      'a la última consulta exitosa. Usa Actualizar para volver a consultar.';
+    const detalle = $('credenciales').children?.length
+      ? ' Los estados mostrados corresponden a la última consulta exitosa.' : '';
+    $('credenciales-estado').textContent = 'No se pudo actualizar la vigencia de las credenciales.' +
+      detalle + ' Usa Actualizar para volver a consultar.';
   }
 }
 // Catálogo (P2-12): "Canjear" rellena el formulario con el ítem; la firma sigue siendo local.

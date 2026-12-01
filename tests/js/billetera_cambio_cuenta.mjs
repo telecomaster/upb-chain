@@ -238,6 +238,25 @@ test('una actualización anterior no reemplaza enlaces más recientes de la mism
   assert.deepEqual(enlaces(), descargar(reciente));
 });
 
+test('la primera consulta fallida de otra cuenta no presenta estados anteriores', async () => {
+  const { campo, detener, importar, enlaces, pulsar } = await preparar('primera-lectura');
+  const primera = detener(ruta(1));
+  await importar(1);
+  await primera.iniciada;
+  primera.responder({ ok: false, status: 503 });
+  await completarRespuestas();
+
+  const aviso = campo('credenciales-estado');
+  assert.deepEqual(enlaces(), []);
+  assert.match(aviso.textContent, /no se pudo.*credenciales/iu);
+  assert.match(aviso.textContent, /Actualizar/u);
+  assert.doesNotMatch(aviso.textContent, /última consulta exitosa|estados mostrados/iu);
+
+  await pulsar('btn-refrescar');
+  assert.equal(aviso.textContent, '');
+  assert.deepEqual(enlaces(), descargar(ids[1]));
+});
+
 test('un 503 señala que la vigencia quedó desactualizada hasta la próxima consulta exitosa', async () => {
   const { campo, pulsar, detener, enlaces, elementosDescarga } = await preparar('vigencia');
   const aviso = campo('credenciales-estado');
