@@ -96,12 +96,26 @@ export function parsearDivulgacion(texto) {
   });
 }
 
+// Python ordena cadenas por puntos de código, incluso fuera del plano básico.
+export function compararClavesUnicode(a, b) {
+  const limite = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limite) {
+    const puntoA = a.codePointAt(i);
+    const puntoB = b.codePointAt(i);
+    if (puntoA !== puntoB) return puntoA - puntoB;
+    i += puntoA > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
 // json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 export function valorCanonico(v) {
   if (v instanceof NumeroJson) return v.canonico;
   if (Array.isArray(v)) return '[' + v.map(valorCanonico).join(',') + ']';
   if (v !== null && typeof v === 'object') {
-    return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + valorCanonico(v[k])).join(',') + '}';
+    return '{' + Object.keys(v).sort(compararClavesUnicode)
+      .map((k) => JSON.stringify(k) + ':' + valorCanonico(v[k])).join(',') + '}';
   }
   return JSON.stringify(v);
 }
