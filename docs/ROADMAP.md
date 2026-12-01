@@ -49,6 +49,7 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     privadas anunciadas y conserva todos los destinos HTTP en loopback.
     - [x] En dos redes desechables se certificaron 32 votos por fase en LAN, con y sin analítica (#4).
       El [informe de hardware](benchmark_hardware.md) recoge carga, duración, mediana, p95 y respuestas HTTP.
+    - [x] El ensayo verifica la carga de analítica cuando una tanda sigue activa al llegar el siguiente voto. La prueba HTTP exige confirmación certificada de todos los votos en ambas fases (#13).
   - [x] **Fases PBFT por turnos.** Con `--secuencial`, el arnés de loopback espera el recambio
     de red en la terminal y comprueba la segunda fase justo antes de enviar votos. Si el
     recambio se rechaza o falla la comprobación, el informe conserva los resultados de la primera.

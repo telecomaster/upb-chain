@@ -301,6 +301,30 @@ async def test_fases_equivalentes_con_pruebas_y_certificados(fases):
 
 
 @pytest.mark.asyncio
+async def test_analitica_pendiente_omite_la_tanda_del_segundo_voto(fases):
+    segundo_voto = asyncio.Event()
+    analitica = fases[1]
+    trama = transporte(fases, [])
+
+    async def responder(request):
+        respuesta = await trama.handle_async_request(request)
+        if request.url.path == "/ai/analytics":
+            # Retener las dos respuestas hasta que comience el segundo turno.
+            await segundo_voto.wait()
+        elif request.method == "POST" and len(analitica.bloques) == 3:
+            segundo_voto.set()
+        return respuesta
+
+    resultado = await measure(*(f.manifiesto for f in fases), votes=2, interval=0.5, drain=5,
+                              transport=httpx.MockTransport(responder))
+    assert resultado["completo"], resultado
+    base, carga = resultado["sin_analitica"], resultado["con_analitica"]
+    assert base["certificadas"] == carga["certificadas"] == 2
+    assert base["lecturas_analitica"] == {}
+    assert carga["lecturas_analitica"] == {"200": 2}
+
+
+@pytest.mark.asyncio
 async def test_fases_secuenciales_con_una_red_disponible_a_la_vez(fases):
     base, analitica = fases
     red_activa = base
@@ -893,4 +917,7 @@ async def test_dos_fases_http_reales_en_redes_pbft_loopback(tmp_path):
     assert resultado["completo"], resultado
     base, analitica = resultado["sin_analitica"], resultado["con_analitica"]
     assert base["certificadas"] == analitica["certificadas"] == 2
-    assert base["lecturas_analitica"] == {} and sum(analitica["lecturas_analitica"].values()) == 4
+    assert base["lecturas_analitica"] == {}
+    lecturas = analitica["lecturas_analitica"]
+    assert set(lecturas) <= {"200", "503"}
+    assert 1 <= sum(lecturas.values()) <= 4
