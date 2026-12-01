@@ -21,8 +21,14 @@ function pendiente() {
 function elemento() {
   const eventos = new Map();
   let texto = '', valor = '';
-  return {
-    children: [], files: [], classList: { add() {} },
+  const nodo = {
+    children: [], files: [], className: '',
+    classList: {
+      add(clase) {
+        const clases = nodo.className.split(' ').filter(Boolean);
+        nodo.className = [...new Set([...clases, clase])].join(' ');
+      },
+    },
     get value() { return valor; },
     set value(nuevo) { valor = nuevo; if (nuevo === '') this.files = []; },
     get textContent() { return texto + this.children.map(nodo => nodo.textContent).join(''); },
@@ -32,6 +38,7 @@ function elemento() {
     append(...hijos) { this.children.push(...hijos); },
     replaceChildren(...hijos) { this.textContent = ''; this.append(...hijos); },
   };
+  return nodo;
 }
 
 async function preparar(caso, conSubtle = true) {
@@ -170,17 +177,20 @@ test('un error tardío al leer la prueba de otro diploma no cambia el resultado'
   kiosco.comprobar(b.id);
 });
 
-test('un anclaje tardío de otro diploma no cambia el motivo vigente', async () => {
-  const kiosco = await preparar('ancla');
-  const anterior = kiosco.diferir(rutaAnclas(a.id));
-  kiosco.seleccionar(a.id);
-  await anterior.inicio;
-  await kiosco.ver(b.id);
-  const motivo = kiosco.campo('motivo').textContent;
-  anterior.liberar({ anchors: [{ status: 'pending', block_index: 1 }] });
-  await siguienteTurno();
-  assert.equal(kiosco.campo('motivo').textContent, motivo);
-});
+for (const status of [200, 503]) {
+  test('un anclaje tardío con HTTP ' + status + ' no altera el diploma vigente', async () => {
+    const kiosco = await preparar('ancla-' + status);
+    const anterior = kiosco.diferir(rutaAnclas(a.id));
+    kiosco.seleccionar(a.id);
+    await anterior.inicio;
+    await kiosco.ver(b.id);
+    const motivo = kiosco.campo('motivo').textContent;
+    anterior.liberar({ anchors: [{ status: 'pending', block_index: 1 }] }, status);
+    await siguienteTurno();
+    assert.equal(kiosco.campo('motivo').textContent, motivo);
+    kiosco.comprobar(b.id);
+  });
+}
 
 test('la lectura de un archivo anterior no altera la divulgación del diploma vigente', async () => {
   const kiosco = await preparar('lectura');
@@ -244,4 +254,52 @@ test('solo una emisión pendiente indica que la credencial aún no está en un b
   assert.deepEqual(kiosco.campo('detalle').children.map(nodo => nodo.textContent), ['ID', ausente]);
   assert.equal(kiosco.campo('prueba').textContent, '');
   assert.deepEqual(kiosco.solicitudes, [ruta(a.id), ruta(ausente)]);
+});
+
+test('un fallo de anclaje conserva la prueba local y permite volver a consultar', async () => {
+  const kiosco = await preparar('503-ancla');
+  const ancla = kiosco.diferir(rutaAnclas(a.id));
+  kiosco.seleccionar(a.id);
+  await ancla.inicio;
+  kiosco.comprobar(a.id);
+  const prueba = kiosco.campo('prueba');
+  const resumen = prueba.textContent;
+  const comprobaciones = kiosco.campo('pbft').textContent;
+  const motivo = kiosco.campo('motivo');
+  const motivoInicial = motivo.textContent;
+  assert.equal(prueba.className, 'prueba ok');
+  assert.match(comprobaciones, /✔/u);
+
+  ancla.liberar(null, 503);
+  await siguienteTurno();
+  kiosco.comprobar(a.id);
+  assert.equal(prueba.textContent, resumen);
+  assert.equal(prueba.className, 'prueba ok');
+  assert.equal(kiosco.campo('pbft').textContent, comprobaciones);
+  assert.ok(motivo.textContent.startsWith(motivoInicial));
+  assert.match(motivo.textContent, /No se pudo consultar el anclaje en Bitcoin/u);
+
+  const reintento = kiosco.diferir(rutaAnclas(a.id));
+  kiosco.seleccionar(a.id);
+  await reintento.inicio;
+  reintento.liberar({ anchors: [{ status: 'upgraded', block_index: 1 }] });
+  await siguienteTurno();
+  kiosco.comprobar(a.id);
+  assert.match(motivo.textContent, /Anclada en Bitcoin: confirmada/u);
+  assert.doesNotMatch(motivo.textContent, /No se pudo consultar el anclaje en Bitcoin/u);
+});
+
+test('un fallo de la consulta de prueba informa el error y admite otro intento', async () => {
+  const kiosco = await preparar('503-prueba-actual');
+  const lectura = kiosco.diferir(rutaPrueba(a.id));
+  kiosco.seleccionar(a.id);
+  await lectura.inicio;
+  lectura.liberar(null, 503);
+  await siguienteTurno();
+  const prueba = kiosco.campo('prueba');
+  assert.match(prueba.textContent, /No se pudo comprobar la prueba: .*503/u);
+  assert.equal(prueba.className, 'prueba mal');
+  assert.equal(kiosco.campo('pbft').textContent, '');
+  assert.ok(!kiosco.solicitudes.includes(rutaAnclas(a.id)));
+  await kiosco.ver(a.id);
 });

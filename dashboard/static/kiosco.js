@@ -227,9 +227,9 @@ async function verificar(id) {
   $('archivo').value = '';
   $('divulgacion-res').replaceChildren();
   $('resultado').hidden = false;
-  const veredicto = $('veredicto'), detalle = $('detalle'), prueba = $('prueba');
+  const veredicto = $('veredicto'), detalle = $('detalle'), prueba = $('prueba'), motivo = $('motivo');
   detalle.replaceChildren(); prueba.textContent = ''; prueba.className = 'prueba';
-  $('pbft').textContent = ''; $('motivo').textContent = '';
+  $('pbft').textContent = ''; motivo.textContent = '';
   veredicto.textContent = 'Verificando…'; veredicto.className = 'veredicto';
   history.replaceState(null, '', '/kiosco/' + id);
   let st;
@@ -239,15 +239,16 @@ async function verificar(id) {
     if (signal.aborted) return;
     veredicto.textContent = 'VERIFICACIÓN NO DISPONIBLE';
     veredicto.className = 'veredicto mal';
-    $('motivo').textContent = 'No se pudo consultar la credencial: ' + e.message;
+    motivo.textContent = 'No se pudo consultar la credencial: ' + e.message;
     return;
   }
   if (signal.aborted) return;
   if (!st) { veredicto.textContent = 'NO ENCONTRADA'; veredicto.className = 'veredicto nd'; return; }
   veredicto.textContent = st.verdict || st.status;
   veredicto.className = 'veredicto ' + (COLORES[st.status] || 'nd');
-  $('motivo').textContent = (st.reason || '') +
-    (st.pending_revocation ? ' · ⚠ Revocación pendiente de minado: el emisor ya pidió revocarla.' : '');
+  motivo.textContent = [st.reason,
+    st.pending_revocation ? '⚠ Revocación pendiente de minado: el emisor ya pidió revocarla.' : '',
+  ].filter(Boolean).join(' · ');
   detalle.append(...fila('ID', id));
   if (st.status === 'NOT_FOUND') return;
   const c = st.credential || {};
@@ -281,20 +282,25 @@ async function verificar(id) {
     }
     const nv = document.createElement('li'); nv.textContent = NO_VERIFICADO; ul.append(nv);
     $('pbft').replaceChildren(ul);
-    // Idea 3: anclaje público (OpenTimestamps) en o después del bloque de la credencial.
-    const anc = await getJson('/anchors?from_block=' + st.block_index, signal);
-    if (signal.aborted) return;
-    const a = anc && anc.anchors && anc.anchors[0];
-    if (a) {
-      const texto = a.status === 'upgraded' ? 'Anclada en Bitcoin: confirmada'
-        : a.status === 'failed' ? 'falló el anclaje' : 'Anclada en Bitcoin: pendiente';
-      $('motivo').textContent += (st.reason ? ' · ' : '') + texto + ' (bloque ' + a.block_index + ')';
-    }
   } catch (e) {
     if (signal.aborted) return;
     prueba.textContent = 'No se pudo comprobar la prueba: ' + e.message;
     prueba.classList.add('mal');
+    return;
   }
+  // El anclaje público es independiente del resultado de la prueba local.
+  let textoAnclaje;
+  try {
+    const anc = await getJson('/anchors?from_block=' + st.block_index, signal);
+    const a = anc?.anchors?.[0];
+    if (!a) return;
+    const texto = a.status === 'upgraded' ? 'Anclada en Bitcoin: confirmada'
+      : a.status === 'failed' ? 'falló el anclaje' : 'Anclada en Bitcoin: pendiente';
+    textoAnclaje = texto + ' (bloque ' + a.block_index + ')';
+  } catch {
+    textoAnclaje = 'No se pudo consultar el anclaje en Bitcoin.';
+  }
+  if (!signal.aborted) motivo.textContent = [motivo.textContent, textoAnclaje].filter(Boolean).join(' · ');
 }
 
 async function escanear() {
