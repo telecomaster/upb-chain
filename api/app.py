@@ -1808,7 +1808,7 @@ async def descargar_openbadge(credential_id: str, node: NodeState = Depends(get_
 async def descargar_diploma(credential_id: str, node: NodeState = Depends(get_node)):
     """Descarga la emisión firmada con los campos públicos y el compromiso de los privados."""
     cred = _credentials(node).get(credential_id)
-    ubicacion = node.blockchain.locate_transaction(cred.tx_hash) if cred else None
+    ubicacion = await asyncio.to_thread(node.blockchain.locate_transaction, cred.tx_hash) if cred else None
     if ubicacion is None:
         raise HTTPException(404, "Credencial no confirmada en la cadena")
     bloque, posicion = ubicacion
