@@ -861,15 +861,17 @@ async def get_blocks(page: int = 0, size: int = 10, order: Literal["asc", "desc"
     """Bloques paginados. ``order=asc`` (por defecto): del génesis hacia la punta;
     ``order=desc``: el más reciente primero (lo que usa el dashboard)."""
     cadena = node.blockchain.chain
+    total = len(cadena)
     start = page * size
-    end = start + size
+    start, end, _ = slice(start, start + size).indices(total)
     if order == "desc":
-        blocks = cadena[::-1][start:end]
+        # Traslada la ventana descendente a la cadena sin copiar el resto.
+        blocks = reversed(cadena[total - end:total - start])
     else:
         blocks = cadena[start:end]
     return {
         "blocks": [b.to_dict() for b in blocks],
-        "total": len(node.blockchain.chain),
+        "total": total,
         "page": page,
         "size": size,
         "order": order,
