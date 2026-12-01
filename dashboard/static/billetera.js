@@ -80,6 +80,8 @@ function limpiarDatosCuenta() {
   ultimaLecturaCuenta++;
   $('saldo').textContent = '-';
   $('nonce').textContent = '-';
+  $('movimientos').textContent = '';
+  $('movimientos-estado').textContent = '';
   $('insignias').textContent = '';
   $('credenciales').textContent = '';
   $('credenciales-estado').textContent = '';
@@ -108,6 +110,34 @@ async function refrescar() {
   const consultada = direccion;
   const lectura = ++ultimaLecturaCuenta;
   cargarCatalogo();
+  await Promise.all([refrescarMovimientos(consultada, lectura), refrescarDatos(consultada, lectura)]);
+}
+
+async function refrescarMovimientos(consultada, lectura) {
+  const lista = $('movimientos');
+  const aviso = $('movimientos-estado');
+  try {
+    const { movements } = await obtener(`/accounts/${consultada}/movements`);
+    if (lectura !== ultimaLecturaCuenta) return;
+    const sentido = { incoming: 'Entrada', outgoing: 'Salida', self: 'A la misma cuenta' };
+    const tipos = { TOKEN_TRANSFER: 'Transferencia', TOKEN_MINT: 'Emisión', TOKEN_REDEEM: 'Canje' };
+    lista.replaceChildren(...movements.map(m => {
+      const monto = m.amount === undefined ? '' : ` · ${m.amount} puntos`;
+      const fila = li(`${sentido[m.direction]} · ${tipos[m.type] || m.type}${monto} · Bloque ${m.height} · ID `);
+      const id = document.createElement('code');
+      id.textContent = m.tx_id;
+      fila.append(id);
+      return fila;
+    }));
+    aviso.textContent = movements.length ? '' : 'Sin movimientos confirmados.';
+  } catch {
+    if (lectura !== ultimaLecturaCuenta) return;
+    const detalle = lista.children?.length ? ' Se muestra la última consulta exitosa.' : '';
+    aviso.textContent = 'No se pudieron consultar los movimientos.' + detalle + ' Usa Actualizar para reintentar.';
+  }
+}
+
+async function refrescarDatos(consultada, lectura) {
   try {
     const cuenta = await obtener(`/accounts/${consultada}`);
     if (lectura !== ultimaLecturaCuenta) return;

@@ -126,7 +126,7 @@ def _probar_proxy(puerto):
 
         for ruta in ("/", "/wallet", "/billetera", "/admin", "/blocks/mine", "/metrics", "/data",
                      "/docs", "/public" + credencial, credencial + "/history", "/claves/rsa-01.pem",
-                     "/estado/registro.db", "/claves/rsa-01.jwk?x=1", "/emisores/%75pb"):
+                     "/estado/registro.db", "/claves/rsa-01.jwk?x=1", "/emisores/%75pb", "/accounts/estudiante/movements"):
             assert cliente.get(ruta).status_code == 404
         assert cliente.post("/wallet").status_code == 405
         assert cliente.post("/blocks/mine").status_code == 405

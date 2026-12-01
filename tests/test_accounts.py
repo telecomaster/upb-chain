@@ -80,6 +80,38 @@ async def _emitir_tokens(client, destino, monto):
 # ── Flujo completo: mint → minar → transferir → minar → reiniciar ────────────
 
 @pytest.mark.asyncio
+async def test_movimientos_confirmados_recientes_de_la_cuenta(client, nodo):
+    ana, beto = Wallet.generate(), Wallet.generate()
+    ruta = f"/accounts/{ana.address}/movements"
+    monto = 2**53 + 1
+    emision = await _emitir_tokens(client, ana.address, monto)
+    assert (await client.get(ruta)).json() == {"movements": []}
+    await _minar(client)
+    propias = create_transfer_transaction(ana.address, ana.address, monto, ana.private_key_hex, nonce=1)
+    saliente = create_transfer_transaction(ana.address, beto.address, 7, ana.private_key_hex, nonce=2)
+    assert mine_and_add(nodo.node.blockchain, [propias, saliente])[0]
+
+    respuesta = await client.get(ruta)
+    assert respuesta.headers["cache-control"] == "no-store"
+    assert respuesta.json()["movements"] == [
+        {"height": 2, "tx_id": saliente.tx_id, "type": "TOKEN_TRANSFER", "direction": "outgoing", "amount": "7"},
+        {"height": 2, "tx_id": propias.tx_id, "type": "TOKEN_TRANSFER", "direction": "self", "amount": str(monto)},
+        {"height": 1, "tx_id": emision["tx_id"], "type": "TOKEN_MINT", "direction": "incoming", "amount": str(monto)},
+    ]
+    assert (await client.get(f"/accounts/{beto.address}/movements")).json()["movements"] == [
+        {"height": 2, "tx_id": saliente.tx_id, "type": "TOKEN_TRANSFER", "direction": "incoming", "amount": "7"},
+    ]
+    registros = [Transaction(type=TransactionType.DATA_RECORD, sender=ana.address, recipient=beto.address,
+                             payload={"dato": "solo en la transacción", "amount": 12}, nonce=i)
+                 for i in range(3, 14)]
+    for tx in registros:
+        tx.sign(ana.private_key_hex)
+    assert mine_and_add(nodo.node.blockchain, registros)[0]
+    filas = (await client.get(ruta)).json()["movements"]
+    assert filas == [{"height": 3, "tx_id": tx.tx_id, "type": "DATA_RECORD", "direction": "outgoing"}
+                     for tx in reversed(registros[-10:])]
+
+@pytest.mark.asyncio
 async def test_mint_transferencia_saldos_y_reinicio(client, nodo):
     ana, beto = Wallet.generate(), Wallet.generate()
     await _emitir_tokens(client, ana.address, 1000)

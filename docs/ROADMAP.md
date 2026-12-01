@@ -292,6 +292,7 @@ Flujos de trabajo y orden de dependencias:
 - [x] **P2-1** Firma en el navegador (`@noble/secp256k1` 2.2.3 vendida): las llaves privadas no tocan el servidor; billetera web del estudiante en `GET /billetera`. Los endpoints con `private_key_hex` quedan como herramienta educativa en desuso.
   - [x] Crear o importar pide confirmación antes de reemplazar una billetera. La cuenta activa se conserva si se cancela o falla el guardado de la nueva llave.
   - [x] Cambiar u olvidar la billetera retira de inmediato los datos y enlaces del estudiante anterior. Las respuestas de una consulta anterior no pueden volver a mostrarlos.
+  - [x] La billetera muestra las diez transacciones confirmadas más recientes de la cuenta, en orden de bloque y posición. Distingue entradas, salidas y operaciones a la misma cuenta, con altura, ID y monto para transferencias, emisiones y canjes.
   - [x] Si el navegador carece de Web Crypto, abrir, crear e importar muestran cómo acceder
     a la billetera con cifrado. La copia guardada y la sesión activa se conservan.
   - [x] En la misma pestaña, guardar un reemplazo u olvidar la billetera invalida una apertura

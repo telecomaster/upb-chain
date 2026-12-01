@@ -117,6 +117,12 @@ async function preparar(caso) {
       return diferida.respuesta;
     }
     const cuenta = direcciones.findIndex(direccion => url.endsWith(direccion));
+    if (url.endsWith('/movements')) {
+      const indice = direcciones.findIndex(direccion => url === `/accounts/${direccion}/movements`);
+      assert.ok(indice >= 0);
+      return respuesta({ movements: [{ direction: 'incoming', type: 'TOKEN_TRANSFER',
+        height: 7, tx_id: 'tx-' + indice, amount: '9007199254740993' }] });
+    }
     if (url.startsWith('/credentials/student/')) return respuesta(credenciales(ids[cuenta]));
     if (url.startsWith('/accounts/')) return respuesta({ balance: cuenta + 1, next_nonce: cuenta + 2 });
     if (url.startsWith('/badges/')) return respuesta({ badges: [{ name: 'Insignia ' + cuenta }] });
@@ -178,6 +184,47 @@ async function preparar(caso) {
     impedirGuardado: () => { pestanaActiva.fallaGuardado = true; },
     bloquearLectura: falla => { pestanaActiva.fallaLectura = falla; } };
 }
+
+test('los movimientos confirmados siguen a la cuenta activa durante cambios, errores y reintentos', async () => {
+  const { campo, importar, pulsar, detener } = await preparar('movimientos');
+  const lista = campo('movimientos');
+  const aviso = campo('movimientos-estado');
+  const consultar = cuenta => detener(`/accounts/${direcciones[cuenta]}/movements`);
+  assert.match(lista.children[0].textContent, /Entrada · Transferencia · 9007199254740993 puntos · Bloque 7/);
+  assert.equal(lista.children[0].children[0].textContent, 'tx-0');
+
+  const vieja = consultar(0);
+  const primera = pulsar('btn-refrescar');
+  await vieja.iniciada;
+  const nueva = consultar(1);
+  await importar(1);
+  await nueva.iniciada;
+  assert.equal(lista.children.length, 0);
+  vieja.responder(respuesta({ movements: [{ tx_id: 'anterior' }] }));
+  await primera;
+  assert.equal(lista.children.length, 0);
+  nueva.responder(respuesta({ movements: [] }));
+  await completarRespuestas();
+  assert.match(aviso.textContent, /Sin movimientos confirmados/);
+
+  const falla = consultar(1);
+  const intento = pulsar('btn-refrescar');
+  falla.responder({ ok: false, status: 503 });
+  await intento;
+  assert.match(aviso.textContent, /reintentar/);
+  await pulsar('btn-refrescar');
+  assert.equal(aviso.textContent, '');
+  assert.equal(lista.children[0].children[0].textContent, 'tx-1');
+
+  const tardia = consultar(1);
+  const ultima = pulsar('btn-refrescar');
+  await tardia.iniciada;
+  await pulsar('btn-borrar');
+  tardia.responder({ ok: false, status: 503 });
+  await ultima;
+  assert.equal(lista.children.length, 0);
+  assert.equal(aviso.textContent, '');
+});
 
 test('al importar otra cuenta desaparecen los enlaces anteriores durante la carga', async () => {
   const { importar, detenerCredenciales, enlaces } = await preparar('importar');
