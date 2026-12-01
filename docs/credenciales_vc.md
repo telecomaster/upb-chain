@@ -281,6 +281,19 @@ sola no se puede comprobar sin consultar un nodo; no es verificable sin conexió
 Los términos propios (`UPBChainAnchor`, `UPBChainStatus`, `UPBSaltedFieldDisclosure`...) caen bajo un
 `@vocab` `https://<dominio>/ns/upb-chain#` que **no está publicado**.
 
+## Cómo compartir campos desde la billetera
+
+1. Abre la billetera que recibió la credencial y carga el JSON del registro privado
+   que te entregó el emisor.
+2. Marca los campos que quieras compartir y descarga el paquete de divulgación.
+   La billetera comprueba la raíz de los campos contra la credencial de tu cuenta.
+   El archivo incluye los valores y las sales de los campos marcados, junto con sus pruebas.
+3. Envía el paquete y el ID de la credencial al verificador. Tras consultar el ID
+   en el kiosco, el verificador puede abrir el paquete y comprobar cada campo divulgado.
+
+Conserva el registro original en privado. La billetera lo lee en el navegador y
+limpia la selección al cambiar de cuenta u olvidar la billetera.
+
 ## Cómo verifica un empleador
 
 ```

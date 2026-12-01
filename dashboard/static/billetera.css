@@ -11,6 +11,8 @@ button{padding:10px 14px;font-size:1rem;margin:4px 4px 4px 0;cursor:pointer}
 .nota{font-size:.85rem;color:#556}
 code,pre{word-break:break-all;white-space:pre-wrap;font-size:.8rem}
 #estado{min-height:1.2em;font-weight:600}
+#divulgacion-opciones{overflow-wrap:anywhere}
+#divulgacion-opciones input{display:inline;width:auto;margin:0;vertical-align:middle}
 
 #ev-qr svg,#ev-qr img{width:260px;max-width:100%;height:auto;display:block}
 #ev-url{word-break:break-all;font-size:11px}

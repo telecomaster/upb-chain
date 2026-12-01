@@ -6,72 +6,10 @@
 import { secp, sha256 as sha256Bytes } from './vendor/noble-secp256k1.bundle.js';
 import { txId, signingMessage, addressFromPublicKey, canonical, fromHex } from './wallet-core.js';
 
+import { merkleRootFromLeaves, sha256Texto, valorCanonico, verifyField, verifyProof } from './compromiso.js';
+export { fieldLeaf, merkleRootFromLeaves, sha256Hex, valorCanonico, verifyField, verifyProof } from './compromiso.js';
+
 const enc = new TextEncoder();
-const subtle = globalThis.crypto?.subtle;
-
-function aHex(buf) {
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-function deHex(h) {
-  if (h.length % 2 || /[^0-9a-f]/i.test(h)) throw new Error('hex inválido');
-  const out = new Uint8Array(h.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(2 * i, 2 * i + 2), 16);
-  return out;
-}
-export async function sha256Hex(bytes) {
-  // En la LAN por HTTP el navegador puede no ofrecer Web Crypto.
-  if (subtle) return aHex(await subtle.digest('SHA-256', bytes));
-  return aHex(sha256Bytes(bytes));
-}
-const sha256Texto = (t) => sha256Hex(enc.encode(t));
-
-export async function merkleRootFromLeaves(hojas) {
-  if (!hojas.length) return sha256Hex(new Uint8Array(0));
-  let nivel = [...hojas];
-  while (nivel.length > 1) {
-    if (nivel.length % 2) nivel.push(nivel[nivel.length - 1]);
-    const sig = [];
-    for (let i = 0; i < nivel.length; i += 2) sig.push(await sha256Texto(nivel[i] + nivel[i + 1]));
-    nivel = sig;
-  }
-  return nivel[0];
-}
-
-// Recalcula la raíz desde la hoja y el camino [{hash, position: 'left'|'right'}].
-export async function verifyProof(hoja, prueba, raiz) {
-  let actual = hoja;
-  for (const paso of prueba) {
-    if (paso.position === 'left') actual = await sha256Texto(paso.hash + actual);
-    else if (paso.position === 'right') actual = await sha256Texto(actual + paso.hash);
-    else return false;
-  }
-  return actual === raiz;
-}
-
-// json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-// Limitación: un float entero (1.0) se serializa "1" aquí y "1.0" en Python.
-export function valorCanonico(v) {
-  if (Array.isArray(v)) return '[' + v.map(valorCanonico).join(',') + ']';
-  if (v !== null && typeof v === 'object') {
-    return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + valorCanonico(v[k])).join(',') + '}';
-  }
-  return JSON.stringify(v);
-}
-
-// hoja = sha256(bytes(sal) || nombre utf-8 || valor canónico utf-8), como commitment.field_leaf.
-export async function fieldLeaf(nombre, valor, salHex) {
-  const partes = [deHex(salHex), enc.encode(nombre), enc.encode(valorCanonico(valor))];
-  const todo = new Uint8Array(partes.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of partes) { todo.set(p, o); o += p.length; }
-  return sha256Hex(todo);
-}
-
-export async function verifyField(raiz, item) {
-  try {
-    return await verifyProof(await fieldLeaf(item.name, item.value, item.salt), item.proof, raiz);
-  } catch (e) { return false; }
-}
 
 // ── Verificación local de una credencial (idea 4) ────────────────────────────
 // Todo se recalcula aquí a partir del bloque completo y el certificado: NO se confía en

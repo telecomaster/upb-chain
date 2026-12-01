@@ -2,8 +2,10 @@
 import { buildSignedTx, kinds, signEventClaim, randomPrivateKey, normalizePrivateKey, publicKeyHex,
   addressFromPublicKey, toHex, fromHex, newEventKey } from './wallet-core.js';
 import qrcode from './vendor/qrcode-generator.esm.js';
+import { iniciarDivulgacion } from './billetera-divulgacion.js';
 
 const $ = (id) => document.getElementById(id);
+const divulgacion = iniciarDivulgacion($);
 const CLAVE_ALMACEN = 'upb_wallet_v1';
 const ITER = 210000;
 const BORRADOR_INICIAL = {
@@ -93,6 +95,7 @@ function limpiarDatosCuenta() {
   $('insignias').textContent = '';
   $('credenciales').textContent = '';
   $('credenciales-estado').textContent = '';
+  divulgacion?.limpiar();
 }
 
 function mostrarCuenta() {
@@ -164,6 +167,7 @@ async function refrescarDatos(consultada, lectura) {
   try {
     const c = await obtener(`/credentials/student/${consultada}`);
     if (lectura !== ultimaLecturaCuenta) return;
+    divulgacion?.actualizarCredenciales(c.credentials);
     const lista = $('credenciales');
     const foco = document.activeElement;
     const descargaActiva = foco?.href && lista.contains(foco) ? foco.href : null;

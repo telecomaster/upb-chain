@@ -46,6 +46,17 @@
     <h3>Credenciales</h3>
     <p id="credenciales-estado" class="nota" role="status"></p>
     <ul id="credenciales"></ul>
+    <h4>Compartir campos de un diploma</h4>
+    <p class="nota">Abre el registro privado que te entregó el emisor. El archivo se lee en este navegador.</p>
+    <label>Registro privado (JSON)
+      <input id="divulgacion-archivo" type="file" accept=".json,application/json">
+    </label>
+    <p id="divulgacion-estado" role="status"></p>
+    <fieldset id="divulgacion-campos" hidden>
+      <legend>Campos que quieres compartir</legend>
+      <div id="divulgacion-opciones"></div>
+      <button id="divulgacion-descargar" type="button" disabled>Descargar paquete de divulgación (JSON)</button>
+    </fieldset>
     <h3>Catálogo de canjes</h3><ul id="catalogo"></ul>
     <h3>Premios automáticos</h3><ul id="reglas"></ul>
     <h3>Elecciones</h3><ul id="elecciones"></ul>
