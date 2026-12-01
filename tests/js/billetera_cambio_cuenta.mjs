@@ -48,12 +48,46 @@ async function preparar(caso) {
   }
   const peticionesDiferidas = new Map();
   const datos = new Map();
+  let cierreDescifrado;
+  const subtle = webcrypto.subtle;
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      getRandomValues: webcrypto.getRandomValues.bind(webcrypto),
+      subtle: {
+        importKey: subtle.importKey.bind(subtle),
+        deriveKey: subtle.deriveKey.bind(subtle),
+        encrypt: subtle.encrypt.bind(subtle),
+        async decrypt(...args) {
+          const cierre = cierreDescifrado;
+          cierreDescifrado = undefined;
+          if (cierre) {
+            cierre.entrar();
+            await cierre.espera;
+          }
+          return subtle.decrypt(...args);
+        },
+      },
+    },
+  });
+  function diferirDescifrado() {
+    let entrar, liberar;
+    const iniciado = new Promise(resolve => { entrar = resolve; });
+    const espera = new Promise(resolve => { liberar = resolve; });
+    cierreDescifrado = { entrar, espera };
+    return { iniciado, liberar };
+  }
+  let confirmar = true;
+  let fallaGuardado = false;
   globalThis.document = { getElementById: campo, createElement: elemento };
   globalThis.location = { search: '' };
-  globalThis.confirm = () => true;
+  globalThis.confirm = () => confirmar;
   globalThis.localStorage = {
     getItem: k => datos.get(k) ?? null,
-    setItem: (k, v) => datos.set(k, v),
+    setItem(k, v) {
+      if (fallaGuardado) throw new Error('Sin espacio');
+      datos.set(k, v);
+    },
     removeItem: k => datos.delete(k),
   };
   globalThis.fetch = async url => {
@@ -72,12 +106,12 @@ async function preparar(caso) {
 
   await import('../../dashboard/static/billetera.js?' + caso);
   const pulsar = id => campo(id).onclick();
-  async function importar(cuenta) {
+  async function importar(cuenta, esperada = cuenta) {
     campo('clave').value = 'contraseña de prueba';
     campo('llave-import').value = llaves[cuenta];
     await pulsar('btn-importar');
     await completarRespuestas();
-    assert.equal(campo('direccion').textContent, direcciones[cuenta]);
+    assert.equal(campo('direccion').textContent, direcciones[esperada]);
   }
   function detener(url) {
     let enviar;
@@ -103,7 +137,17 @@ async function preparar(caso) {
 
   await importar(0);
   assert.deepEqual(enlaces(), descargar(ids[0]));
-  return { campo, importar, pulsar, detener, detenerCredenciales, elementosDescarga, enlaces };
+  async function reabrirCopia() {
+    elementos.clear();
+    await import('../../dashboard/static/billetera.js?recarga-' + caso);
+    campo('clave').value = 'contraseña de prueba';
+    await pulsar('btn-abrir');
+    await completarRespuestas();
+  }
+
+  return { campo, importar, pulsar, detener, detenerCredenciales, elementosDescarga, enlaces,
+    diferirDescifrado, leerCopia: () => datos.get('upb_wallet_v1'), reabrirCopia,
+    negarConfirmacion: () => { confirmar = false; }, impedirGuardado: () => { fallaGuardado = true; } };
 }
 
 test('al importar otra cuenta desaparecen los enlaces anteriores durante la carga', async () => {
@@ -269,3 +313,64 @@ test('cada descarga tiene un nombre accesible distinto con el título y el forma
     assert.ok(nombre.includes(enlace.textContent));
   }
 });
+
+test('reemplazar invalida una apertura anterior sin cambiar la copia guardada', async () => {
+  const billetera = await preparar('apertura-reemplazada');
+  const antes = billetera.leerCopia();
+  const puerta = billetera.diferirDescifrado();
+  const apertura = billetera.pulsar('btn-abrir');
+  await puerta.iniciado;
+  await billetera.importar(1);
+  const guardada = billetera.leerCopia();
+  const mensaje = billetera.campo('estado').textContent;
+  assert.notEqual(guardada, antes);
+  assert.equal(JSON.parse(guardada).v, 1);
+  assert.deepEqual(billetera.enlaces(), descargar(ids[1]));
+  puerta.liberar();
+  await apertura;
+  await completarRespuestas();
+  const actual = {
+    direccion: billetera.campo('direccion').textContent,
+    mensaje: billetera.campo('estado').textContent,
+    enlaces: billetera.enlaces(),
+  };
+  assert.equal(billetera.leerCopia(), guardada);
+  await billetera.reabrirCopia();
+  assert.equal(billetera.campo('direccion').textContent, direcciones[1]);
+  assert.deepEqual(billetera.enlaces(), descargar(ids[1]));
+  assert.deepEqual(actual, { direccion: direcciones[1], mensaje, enlaces: descargar(ids[1]) });
+});
+
+test('una contraseña de apertura anterior no pisa el mensaje de reemplazo', async () => {
+  const billetera = await preparar('apertura-fallida-reemplazada');
+  billetera.campo('clave').value = 'contraseña incorrecta';
+  const puerta = billetera.diferirDescifrado();
+  const apertura = billetera.pulsar('btn-abrir');
+  await puerta.iniciado;
+  await billetera.importar(1);
+  const mensaje = billetera.campo('estado').textContent;
+  puerta.liberar();
+  await apertura;
+  assert.equal(billetera.campo('estado').textContent, mensaje);
+  assert.equal(billetera.campo('direccion').textContent, direcciones[1]);
+  assert.deepEqual(billetera.enlaces(), descargar(ids[1]));
+});
+
+for (const [caso, impedir] of [['cancelación', 'negarConfirmacion'], ['fallo de guardado', 'impedirGuardado']]) {
+  test('una apertura puede terminar tras ' + caso + ' del reemplazo', async () => {
+    const billetera = await preparar('apertura-' + caso);
+    const guardada = billetera.leerCopia();
+    const puerta = billetera.diferirDescifrado();
+    const apertura = billetera.pulsar('btn-abrir');
+    await puerta.iniciado;
+    billetera[impedir]();
+    await billetera.importar(1, 0);
+    puerta.liberar();
+    await apertura;
+    await completarRespuestas();
+    assert.equal(billetera.leerCopia(), guardada);
+    assert.equal(billetera.campo('direccion').textContent, direcciones[0]);
+    assert.equal(billetera.campo('estado').textContent, 'Billetera abierta.');
+    assert.deepEqual(billetera.enlaces(), descargar(ids[0]));
+  });
+}

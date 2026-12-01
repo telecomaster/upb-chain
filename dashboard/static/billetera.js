@@ -9,6 +9,7 @@ const ITER = 210000;
 let llave = null;      // llave privada en memoria (hex), solo mientras la página está abierta
 let direccion = null;
 let borrados = 0;      // invalida operaciones pendientes al olvidar la billetera
+let versionApertura = 0;  // invalida descifrados al instalar u olvidar una billetera
 let ultimaLecturaCuenta = 0;
 
 function estado(msg, error = false) {
@@ -52,6 +53,7 @@ async function instalarBilletera(candidata, clave, creando) {
       if (localStorage.getItem(CLAVE_ALMACEN) !== cifrada) throw new Error();
     } catch {
       if (creando && !llave && anterior == null) {
+        versionApertura++;
         llave = candidata;
         mostrarCuenta();
         estado('Billetera solo en memoria: exporta tu llave antes de cerrar esta página.', true);
@@ -59,6 +61,7 @@ async function instalarBilletera(candidata, clave, creando) {
       }
       throw new Error('No se pudo guardar la billetera. Comprueba el almacenamiento del navegador.');
     }
+    versionApertura++;
     llave = candidata;
     $('llave-export').textContent = '';
     $('llave-export').classList.add('oculto');
@@ -220,13 +223,18 @@ $('btn-crear').onclick = () => protegido(async () => {
 });
 $('btn-abrir').onclick = () => protegido(async () => {
   exigirCifradoLocal();
-  const inicio = borrados;
+  const inicio = versionApertura;
   const c = claveIngresada();
   const t = leer();
   if (!t) throw new Error('No hay billetera guardada en este navegador.');
   let abierta;
-  try { abierta = await descifrar(t, c); } catch { throw new Error('Contraseña incorrecta o datos dañados.'); }
-  if (inicio !== borrados) return;
+  try {
+    abierta = await descifrar(t, c);
+  } catch {
+    if (inicio !== versionApertura) return;
+    throw new Error('Contraseña incorrecta o datos dañados.');
+  }
+  if (inicio !== versionApertura) return;
   llave = abierta;
   mostrarCuenta();
   estado('Billetera abierta.');
@@ -234,6 +242,7 @@ $('btn-abrir').onclick = () => protegido(async () => {
 $('btn-borrar').onclick = () => {
   if (!confirm('Se borrará la llave guardada en este navegador. Sin copia de respaldo no se puede recuperar.')) return;
   borrados++;
+  versionApertura++;
   llave = null; direccion = null;
   $('direccion').textContent = '';
   limpiarDatosCuenta();
