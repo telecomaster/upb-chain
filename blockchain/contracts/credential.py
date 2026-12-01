@@ -9,6 +9,7 @@ Desde P1-13 sigue la interfaz única de contratos (``blockchain/contracts/base.p
 import hashlib
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -75,17 +76,21 @@ class AcademicCredential:
 
     @property
     def is_valid(self) -> bool:
+        return self.is_valid_at()
+
+    def is_valid_at(self, timestamp: Optional[float] = None) -> bool:
+        """Vigencia en el instante indicado, o en el momento de la consulta."""
         if self.status != CredentialStatus.ACTIVE:
             return False
         if self.expiry_date:
-            from datetime import datetime
             try:
                 expiry = datetime.fromisoformat(self.expiry_date)
-                # Las fechas sin zona conservan la hora local del nodo.
-                if expiry < datetime.now(tz=expiry.tzinfo):
-                    return False
-            except ValueError:
-                pass
+            except (ValueError, TypeError):
+                return True
+            # Las fechas sin zona conservan la hora local del nodo.
+            ahora = (datetime.now(tz=expiry.tzinfo) if timestamp is None
+                     else datetime.fromtimestamp(timestamp, tz=expiry.tzinfo))
+            return expiry >= ahora
         return True
 
 
@@ -240,6 +245,11 @@ class CredentialState:
     def issuers(self) -> Dict[str, str]:
         """Copia del registro de emisores: dirección → código de institución."""
         return dict(self._issuer_registry)
+
+    def active_count(self, timestamp: float) -> int:
+        """Credenciales confirmadas vigentes en el instante de la consulta."""
+        return sum(1 for credencial in self._credentials.values()
+                   if credencial.is_valid_at(timestamp))
 
     def is_registered_issuer(self, address: str) -> bool:
         return address in self._issuer_registry
