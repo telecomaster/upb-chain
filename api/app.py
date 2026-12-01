@@ -1121,7 +1121,7 @@ async def get_transaction(tx_id: str, node: NodeState = Depends(get_node)):
 async def get_account(address: str, node: NodeState = Depends(get_node)):
     """Cuenta de ``address`` (P0-9): saldo y nonce confirmados y ``next_nonce``
     (el que debe firmar su próxima TX, contando las pendientes del mempool)."""
-    return node.blockchain.account_info(address)
+    return await asyncio.to_thread(node.blockchain.account_info, address)
 
 
 @router.post("/mempool/prune", dependencies=[Depends(require_admin)])

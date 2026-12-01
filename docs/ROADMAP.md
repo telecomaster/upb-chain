@@ -145,6 +145,8 @@ Flujos de trabajo y orden de dependencias:
   `data/chain`.
   - [x] La consulta de cuenta y el cálculo del próximo nonce recorren los pendientes en su orden
     original y usan solo los remitentes y nonces necesarios para la cuenta consultada.
+  - [x] **Concurrencia de la consulta de cuenta.** La lectura de saldo, altura y nonces se
+    ejecuta fuera del ciclo de la API y conserva una sola vista bajo el candado de la cadena.
 
 ## P1 — Funcionalidad prevista que no funciona
 
