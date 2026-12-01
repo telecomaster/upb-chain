@@ -365,15 +365,37 @@ def test_migracion_de_cadena_invalida_falla_y_no_toca_chain_json(tmp_path):
     assert not (viejo / "chain.json.migrated").exists()
 
 
-def test_script_de_exportacion_escribe_json(tmp_path):
-    bc = _nuevo(tmp_path / "a")
-    assert mine_and_add(bc, [_tx(Wallet.generate())])[0]
-    salida = tmp_path / "export.json"
+@pytest.mark.parametrize("directorio", ["a", "grupo #1%20"])
+def test_script_de_exportacion_escribe_json(tmp_path, directorio):
+    bc = _nuevo(tmp_path / directorio)
+    try:
+        assert mine_and_add(bc, [_tx(Wallet.generate())])[0]
+        salida = tmp_path / "export.json"
+        r = subprocess.run([sys.executable, str(RAIZ / "scripts" / "exportar_cadena.py"),
+                            directorio, "-o", str(salida)],
+                           cwd=tmp_path, timeout=60, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert json.loads(salida.read_text(encoding="utf-8")) == [b.to_dict() for b in bc.chain]
+        assert set(tmp_path.iterdir()) == {tmp_path / directorio, salida}
+    finally:
+        bc.close()
+
+
+def test_exportacion_por_tuberia_es_utf8(tmp_path, monkeypatch):
+    directorio = tmp_path / "nodo"
+    bc = _nuevo(directorio)
+    try:
+        tx = _tx(Wallet.generate(), n="Medición de presión 🔬")
+        assert mine_and_add(bc, [tx])[0]
+        esperado = [b.to_dict() for b in bc.chain]
+    finally:
+        bc.close()
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
     r = subprocess.run([sys.executable, str(RAIZ / "scripts" / "exportar_cadena.py"),
-                        str(tmp_path / "a"), "-o", str(salida)],
-                       cwd=str(RAIZ), timeout=60, capture_output=True, text=True)
+                        str(directorio), "-o", "-"], capture_output=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    assert json.loads(salida.read_text(encoding="utf-8")) == [b.to_dict() for b in bc.chain]
+    assert "Medición de presión 🔬".encode("utf-8") in r.stdout
+    assert json.loads(r.stdout.decode("utf-8")) == esperado
 
 
 # ── Búsquedas por índice vs. fuerza bruta ─────────────────────────────────────

@@ -183,7 +183,7 @@ class ChainStore:
             raise StorageError(f"{self.path}: no existe")
         try:
             if readonly:
-                uri = f"file:{self.path.as_posix()}?mode=ro"
+                uri = self.path.resolve().as_uri() + "?mode=ro"
                 self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False,
                                              isolation_level=None)
             else:

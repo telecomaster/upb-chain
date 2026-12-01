@@ -10,7 +10,7 @@ Uso (desde la raíz del repo):
     venv\\Scripts\\python.exe scripts\\exportar_cadena.py [DATA_DIR] [-o salida.json]
 
 Sin DATA_DIR se usa el de la configuración (.env / variables de entorno). Sin
-``-o`` se escribe ``<DATA_DIR>/chain_export.json``. Con ``-o -`` se imprime.
+``-o`` se escribe ``<DATA_DIR>/chain_export.json``. Con ``-o -`` se imprime; la salida redirigida usa UTF-8.
 
 Nota: renombrar la exportación a ``chain.json`` en un DATA_DIR SIN chain.db hace
 que el nodo la importe (con validación completa) al arrancar.
@@ -50,7 +50,10 @@ def main(argv=None) -> None:
         sys.exit(str(e))
     texto = json.dumps(bloques, indent=2, ensure_ascii=False)
     if args.salida == "-":
-        print(texto)
+        if not sys.stdout.isatty() and hasattr(sys.stdout, "buffer"):
+            sys.stdout.buffer.write((texto + "\n").encode("utf-8"))
+        else:
+            print(texto)
         return
     salida = Path(args.salida) if args.salida else data_dir / "chain_export.json"
     with open(salida, "w", encoding="utf-8") as f:

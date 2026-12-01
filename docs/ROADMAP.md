@@ -303,6 +303,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Descarga de la credencial verificable.** La exportación de la VC ejecuta la lectura
     de la cadena y de SQLite fuera del ciclo de la API. La ruta de salud responde durante la espera.
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
+  - [x] La exportación de SQLite abre directorios con `#` y `%` en el nombre y conserva
+    los caracteres Unicode al enviar el JSON por una tubería en UTF-8.
   - [x] **Detalle de transacción confirmada.** La consulta del índice de SQLite se ejecuta
     fuera del ciclo de la API. La ruta de salud sigue disponible durante la espera y el identificador
     consultado se coteja con la rama canónica.
