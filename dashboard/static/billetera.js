@@ -17,6 +17,7 @@ let direccion = null;
 let borrados = 0;      // invalida operaciones pendientes al olvidar la billetera
 let versionApertura = 0;  // invalida descifrados al instalar u olvidar una billetera
 let ultimaLecturaCuenta = 0;
+let ultimaConsultaRecibo = 0;
 let versionSesion = 0;  // cambia aun si luego se vuelve a la misma dirección
 
 function estado(msg, error = false) {
@@ -88,6 +89,7 @@ function limpiarDatosCuenta() {
   versionSesion++;
   for (const [id, valor] of Object.entries(BORRADOR_INICIAL)) $(id).value = valor;
   $('resultado').textContent = '';
+  mostrarSeguimiento(null);
   $('saldo').textContent = '-';
   $('nonce').textContent = '-';
   $('movimientos').textContent = '';
@@ -325,6 +327,44 @@ $('btn-exportar').onclick = () => {
 $('btn-refrescar').onclick = refrescar;
 $('tipo').onchange = actualizarCampos;
 
+function mostrarSeguimiento(id) {
+  ultimaConsultaRecibo++;
+  const boton = $('btn-consultar-recibo');
+  boton.hidden = !id;
+  boton.onclick = id ? () => consultarTransferencia(id) : null;
+  $('recibo-estado').textContent = '';
+}
+
+async function consultarTransferencia(id) {
+  const consulta = ++ultimaConsultaRecibo;
+  const aviso = $('recibo-estado');
+  aviso.textContent = 'Consultando la transferencia…';
+  try {
+    const r = await fetch(`/transactions/${id}/status`, { cache: 'no-store' });
+    const datos = r.ok ? await r.json() : null;
+    if (consulta !== ultimaConsultaRecibo) return;
+    if (r.status === 404) {
+      aviso.textContent = 'No se encontró la transferencia en este nodo.';
+      return;
+    }
+    if (!r.ok || datos.tx_id !== id) throw new Error();
+    if (datos.status === 'pending') {
+      aviso.textContent = 'Pendiente de confirmación.';
+      return;
+    }
+    const prueba = `/tx/${id}/proof`;
+    if (datos.status !== 'confirmed' || !Number.isSafeInteger(datos.block) || datos.block < 0 ||
+        datos.proof_url !== prueba) throw new Error();
+    aviso.textContent = `Transferencia confirmada en el bloque ${datos.block}. `;
+    const enlace = document.createElement('a');
+    enlace.href = prueba;
+    enlace.textContent = 'Ver prueba de inclusión';
+    aviso.append(enlace);
+  } catch {
+    if (consulta === ultimaConsultaRecibo) aviso.textContent = 'No se pudo consultar la transferencia. Vuelve a intentarlo.';
+  }
+}
+
 $('btn-enviar').onclick = async () => {
   const sesion = versionSesion;
   const vigente = () => sesion === versionSesion;
@@ -363,6 +403,7 @@ $('btn-enviar').onclick = async () => {
     const cuerpo = await r.json().catch(() => ({}));
     if (!vigente()) return;
     $('resultado').textContent = JSON.stringify(cuerpo, null, 2);
+    mostrarSeguimiento(r.ok && borrador.tipo === 'transfer' && cuerpo.tx_id === tx.tx_id ? tx.tx_id : null);
     if (!r.ok) throw new Error(cuerpo.detail || `Error HTTP ${r.status}`);
     estado('Transacción enviada: ' + cuerpo.tx_id);
     refrescar();
