@@ -63,8 +63,8 @@ try {
     comprobar(diploma && lista && archivoJwk && perfil && kid,
         "Uso: node verificar_estado_openbadge.mjs diploma.jwt estado.jwt emisor.jwk PERFIL KID");
     const jwk = JSON.parse(readFileSync(archivoJwk, "utf8"));
-    const revocada = verificarArchivos(readFileSync(diploma, "utf8"), readFileSync(lista, "utf8"),
-        jwk, perfil, kid);
+    const jwsDiploma = readFileSync(diploma === "-" ? 0 : diploma, "utf8");
+    const revocada = verificarArchivos(jwsDiploma, readFileSync(lista, "utf8"), jwk, perfil, kid);
     console.log(revocada ? "REVOCADA" : "VIGENTE SEGÚN LA LISTA PRESENTADA");
     process.exitCode = revocada ? 1 : 0;
 } catch (error) {
