@@ -899,6 +899,19 @@ class Blockchain:
             return None
         return found[0], loc[1]
 
+    def transaction_status(self, tx_id: str) -> Optional[dict]:
+        """Estado local de una TX en el mempool o en la cadena canónica."""
+        # El minado confirma y retira del mempool bajo el mismo candado. Leer primero
+        # el mempool evita perder la TX justo cuando pasa al índice de confirmadas.
+        with self._lock:
+            if any(tx.tx_id == tx_id for tx in self.mempool):
+                return {"tx_id": tx_id, "status": "pending", "block": None}
+        found = self.locate_transaction(tx_id)
+        if found is None:
+            return None
+        block, _ = found
+        return {"tx_id": tx_id, "status": "confirmed", "block": block.header.index}
+
     def get_transaction(self, tx_id: str) -> Optional[dict]:
         found = self.locate_transaction(tx_id)
         if found is None:

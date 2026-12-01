@@ -274,6 +274,8 @@ Flujos de trabajo y orden de dependencias:
   Nombre provisorio `PUPB` (decisión abierta). **Hecho también:** códigos QR de evento de un solo uso (`EVENT_CODE_CREATE`/`EVENT_CODE_CLAIM`,
   `POST /tokens/event-codes`, `GET /tokens/event-codes/{id}`, reclamo firmado en `/billetera`;
   `docs/contratos.md`). El premio automático al emitir credencial se hizo en P2-12.
+  - [x] **Consulta de una transferencia por ID (#18).** `GET /transactions/{id}/status` distingue
+    un ID desconocido (404), una transferencia pendiente y una confirmada con altura y enlace a la prueba Merkle.
   **Recompensas del laboratorio:** `POST /laboratorio/recompensas` (admin; el emisor firma): el estudiante corre
   `laboratorio_ataques.py --direccion`, recibe un recibo y el servidor REPITE el escenario antes de dar
   10 PUPB (`laboratorio:<escenario>`) y la insignia `lab-<escenario>`; ver `docs/laboratorio_ataques.md`.

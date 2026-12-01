@@ -1117,6 +1117,17 @@ async def get_transaction(tx_id: str, node: NodeState = Depends(get_node)):
     return tx
 
 
+@router.get("/transactions/{tx_id}/status")
+async def get_transaction_status(tx_id: str, node: NodeState = Depends(get_node)):
+    """Consulta el recibo de una TX y enlaza su prueba al confirmarse."""
+    receipt = await asyncio.to_thread(node.blockchain.transaction_status, tx_id)
+    headers = {"Cache-Control": "no-store"}
+    if receipt is None:
+        raise HTTPException(404, "Transacción no encontrada", headers=headers)
+    proof_url = f"/tx/{tx_id}/proof" if receipt["status"] == "confirmed" else None
+    return JSONResponse({**receipt, "proof_url": proof_url}, headers=headers)
+
+
 @router.get("/accounts/{address}")
 async def get_account(address: str, node: NodeState = Depends(get_node)):
     """Cuenta de ``address`` (P0-9): saldo y nonce confirmados y ``next_nonce``
