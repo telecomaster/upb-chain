@@ -248,9 +248,11 @@ async function verificar(id) {
   veredicto.className = 'veredicto ' + (COLORES[st.status] || 'nd');
   $('motivo').textContent = (st.reason || '') +
     (st.pending_revocation ? ' · ⚠ Revocación pendiente de minado: el emisor ya pidió revocarla.' : '');
+  detalle.append(...fila('ID', id));
+  if (st.status === 'NOT_FOUND') return;
   const c = st.credential || {};
   raizCampos = c.fields_root || null;
-  const filas = [['ID', id], ['Emisor', c.issuer_address], ['Tipo', c.credential_type],
+  const filas = [['Emisor', c.issuer_address], ['Tipo', c.credential_type],
     ['Título', c.degree], ['Programa', c.program], ['Fecha de emisión', c.issue_date],
     ['Vence', c.expiry_date], ['Raíz del compromiso', c.fields_root],
     ['Bloque', st.block_index], ['Confirmaciones', c.issuer_address ? st.confirmations : null]];

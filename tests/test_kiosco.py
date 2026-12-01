@@ -176,8 +176,10 @@ async def test_kiosco_no_mezcla_diplomas_ni_divulgaciones(client):
         assert emision.status_code == 200, emision.text
         registro = emision.json()
         id_ = registro["credential_id"]
+        pendiente = await client.get(f"/credentials/verify/{id_}")
+        assert pendiente.status_code == 200 and pendiente.json()["status"] == "PENDING"
         bloque = await _minar_api(client)
-        diploma = {"id": id_}
+        diploma = {"id": id_, "pendiente": pendiente.json()}
         for caso, campo in (("paquete", "student_name"), ("otro", "grade")):
             r = await client.post("/credentials/disclosure", json={
                 "private_record": registro["private_record"], "fields": [campo],
@@ -191,6 +193,11 @@ async def test_kiosco_no_mezcla_diplomas_ni_divulgaciones(client):
             assert r.status_code == 200, r.text
             respuestas[ruta] = r.json()
 
-    entrada = json.dumps({"diplomas": diplomas, "respuestas": respuestas}).encode("utf-8")
+    ausente = "0" * 32
+    ruta_ausente = f"/credentials/verify/{ausente}"
+    r = await client.get(ruta_ausente)
+    assert r.status_code == 200 and r.json()["status"] == "NOT_FOUND"
+    respuestas[ruta_ausente] = r.json()
+    entrada = json.dumps({"diplomas": diplomas, "respuestas": respuestas, "ausente": ausente}).encode("utf-8")
     res = subprocess.run(["node", str(JS_UI)], input=entrada, capture_output=True, timeout=30)
     assert res.returncode == 0, res.stdout.decode("utf-8") + res.stderr.decode("utf-8")

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as siguienteTurno } from 'node:timers/promises';
 
-const { diplomas: [a, b], respuestas } = JSON.parse(readFileSync(0, 'utf-8'));
+const { diplomas: [a, b], respuestas, ausente } = JSON.parse(readFileSync(0, 'utf-8'));
 const ruta = id => '/credentials/verify/' + id;
 const rutaPrueba = id => '/tx/' + respuestas[ruta(id)].tx_id + '/proof';
 const rutaAnclas = id => '/anchors?from_block=' + respuestas[ruta(id)].block_index;
@@ -41,8 +41,10 @@ async function preparar(caso, conSubtle = true) {
     return elementos.get(id);
   }
   const peticiones = new Map();
+  const solicitudes = [];
   const respuesta = (valor, status = 200) => ({ ok: status === 200, status, json: async () => valor });
   globalThis.fetch = async url => {
+    solicitudes.push(url);
     assert.ok(Object.hasOwn(respuestas, url), url);
     const bloqueo = peticiones.get(url);
     if (!bloqueo) return respuesta(respuestas[url]);
@@ -123,7 +125,8 @@ async function preparar(caso, conSubtle = true) {
     await esperar(() => revelados().length === paquete.revealed.length, 'Campos divulgados');
     assert.deepEqual(revelados(), lineas(paquete));
   }
-  return { campo, seleccionar, ver, comprobar, diferir, diferirHash, archivo, salida, subir, revelar, revelados, esperar };
+  return { campo, seleccionar, ver, comprobar, diferir, diferirHash, archivo, salida, subir, revelar, revelados,
+    esperar, solicitudes };
 }
 
 test('al verificar otro diploma se retiran el archivo y los campos visibles de inmediato', async () => {
@@ -221,4 +224,24 @@ test('en HTTP local se comprueban la inclusión y una divulgación sin crypto.su
   kiosco.comprobar(a.id);
   assert.equal(kiosco.salida.textContent, '');
   await kiosco.revelar(a.paquete);
+});
+
+test('solo una emisión pendiente indica que la credencial aún no está en un bloque', async () => {
+  const kiosco = await preparar('pendiente-ausente');
+  const consultaPendiente = kiosco.diferir(ruta(a.id));
+  kiosco.seleccionar(a.id);
+  await consultaPendiente.inicio;
+  consultaPendiente.liberar(a.pendiente);
+  await siguienteTurno();
+  assert.equal(kiosco.campo('veredicto').textContent, 'PENDIENTE');
+  assert.match(kiosco.campo('motivo').textContent, /pendiente de minado/u);
+  assert.match(kiosco.campo('prueba').textContent, /credencial aún no está en un bloque/u);
+
+  kiosco.seleccionar(ausente);
+  await siguienteTurno();
+  assert.equal(kiosco.campo('veredicto').textContent, 'NO ENCONTRADA');
+  assert.equal(kiosco.campo('motivo').textContent, 'Credencial no encontrada');
+  assert.deepEqual(kiosco.campo('detalle').children.map(nodo => nodo.textContent), ['ID', ausente]);
+  assert.equal(kiosco.campo('prueba').textContent, '');
+  assert.deepEqual(kiosco.solicitudes, [ruta(a.id), ruta(ausente)]);
 });

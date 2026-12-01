@@ -135,6 +135,8 @@ Flujos de trabajo y orden de dependencias:
     veredicto anterior y descarta las respuestas pendientes. Una consulta vacía también retira el QR y el enlace.
   - [x] En una LAN por HTTP, el kiosco verifica la inclusión y las divulgaciones con SHA-256 aun
     en navegadores que reservan Web Crypto para contextos seguros.
+  - [x] El kiosco distingue una credencial no encontrada de una emisión pendiente. El aviso
+    sobre la prueba Merkle pendiente aparece cuando la emisión espera un bloque.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
   - [x] El detalle de bloques y la lista de transacciones pendientes muestran los campos canónicos de cada transacción como texto del DOM.
