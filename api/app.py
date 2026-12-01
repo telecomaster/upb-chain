@@ -2447,8 +2447,8 @@ def _renderizar_analitica(node: NodeState) -> JSONResponse:
                 }
                 for block in blocks
             ],
-            issuers=credentials.issuers(),
             local_verifications=node.counters.get("verificaciones_locales"),
+            credentials=credentials,
         )
         return JSONResponse(report.to_dict())
     finally:
