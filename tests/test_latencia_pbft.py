@@ -885,18 +885,74 @@ async def iniciar_fase_real(pila, tmp_path, nombre, servidores):
     return fase
 
 
-async def esperar_redes(servidores, fases):
-    async with asyncio.timeout(12):
+async def esperar_redes(servidores, fases, *, transporte_http=None, plazo=12):
+    async with asyncio.timeout(plazo):
         while not all(servidor.started for servidor, _ in servidores):
             await asyncio.sleep(0.05)
-        async with httpx.AsyncClient(timeout=1, trust_env=False) as cliente:
+        async with httpx.AsyncClient(timeout=1, trust_env=False, transport=transporte_http) as cliente:
             urls = [r["url"] for f in fases for r in f["replicas"]]
+            async def conectada(url):
+                try:
+                    respuesta = await cliente.get(f"{url}/network")
+                except httpx.TransportError:
+                    return False
+                if respuesta.status_code != 200:
+                    return False
+                red = respuesta.json()
+                return red["active_peers"] == 3 and all(p["node_id"] for p in red["peers"])
+
             while True:
-                estados = await asyncio.gather(*(cliente.get(f"{url}/network") for url in urls))
-                if all(e.status_code == 200 and e.json()["active_peers"] == 3
-                       and all(p["node_id"] for p in e.json()["peers"]) for e in estados):
+                if all(await asyncio.gather(*(conectada(url) for url in urls))):
                     return
                 await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_arranque_reintenta_una_lectura_transitoria_en_las_ocho_replicas(fases):
+    solicitudes = []
+
+    def al_arrancar(request, fase, replica, estado):
+        if replica["id"] == "analitica-3" and sum(r.url == request.url for r in solicitudes) == 1:
+            raise httpx.ReadTimeout("lectura transitoria", request=request)
+        return estado
+
+    await esperar_redes([], [f.manifiesto for f in fases],
+                        transporte_http=transporte(fases, solicitudes, al_arrancar))
+    urls = {r["url"] + "/network" for f in fases for r in f.manifiesto["replicas"]}
+    assert Counter(str(r.url) for r in solicitudes) == {url: 2 for url in urls}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lectura_bloqueada", [False, True], ids=["dos-pares", "lectura-en-curso"])
+async def test_arranque_respeta_el_plazo_con_una_replica_sin_tres_pares(fases, lectura_bloqueada):
+    solicitudes = []
+    consulta = asyncio.Event()
+    cancelada = asyncio.Event()
+
+    def incompleta(request, fase, replica, estado):
+        if replica["id"] == "analitica-3":
+            return {**estado, "active_peers": 2, "peers": estado["peers"][:2]}
+        return estado
+
+    trama = transporte(fases, solicitudes, incompleta)
+
+    async def responder(request):
+        respuesta = await trama.handle_async_request(request)
+        if respuesta.json()["active_peers"] == 2:
+            consulta.set()
+            if lectura_bloqueada:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelada.set()
+        return respuesta
+
+    async with asyncio.timeout(5) as vigilancia:
+        with pytest.raises(TimeoutError):
+            await esperar_redes([], [f.manifiesto for f in fases],
+                                transporte_http=httpx.MockTransport(responder), plazo=0.5)
+    assert consulta.is_set() and not vigilancia.expired()
+    assert cancelada.is_set() == lectura_bloqueada
 
 
 @pytest.mark.asyncio
