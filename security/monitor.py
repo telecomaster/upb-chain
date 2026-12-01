@@ -286,6 +286,17 @@ class SecurityMonitor:
             return []
         return [a.to_dict() for a in alerts[-limit:]]
 
+    def count_alerts_by_level(self, limit: int) -> Dict[str, int]:
+        """Cuenta las últimas alertas registradas sin serializar su contenido."""
+        counts = {level.value: 0 for level in AlertLevel}
+        if limit <= 0:
+            return counts
+        for alert in self._alerts[-limit:]:
+            level = alert.level
+            normalized = str(getattr(level, "value", level)).upper()
+            counts[normalized] = counts.get(normalized, 0) + 1
+        return counts
+
     def get_threat_summary(self) -> dict:
         critical = sum(1 for a in self._alerts if a.level == AlertLevel.CRITICAL)
         warnings = sum(1 for a in self._alerts if a.level == AlertLevel.WARNING)

@@ -76,10 +76,7 @@ class NodeCollector:
         yield tx
         alerts = GaugeMetricFamily("upb_alerts", "Alertas de seguridad registradas por severidad",
                                    labels=["severity"])
-        conteo: Dict[str, int] = {"INFO": 0, "WARNING": 0, "CRITICAL": 0}
-        for a in node.security_monitor.get_alerts(limit=10**9):
-            nivel = str(getattr(a["level"], "value", a["level"])).upper()
-            conteo[nivel] = conteo.get(nivel, 0) + 1
+        conteo = node.security_monitor.count_alerts_by_level(limit=10**9)
         for nivel, n in conteo.items():
             alerts.add_metric([nivel], n)
         yield alerts

@@ -295,6 +295,8 @@ Flujos de trabajo y orden de dependencias:
     `requirements/linux-x86_64-py*.txt` indica su comando de regeneración.
 - [x] **P2-9** Configuración tipada (`pydantic-settings`) y app factory en lugar de globales (desbloquea P0-8).
 - [x] **P2-10** Métricas Prometheus y tablero Grafana (`GET /metrics`, perfil `monitoring` de compose).
+  - [x] **Conteos de alertas.** Prometheus consulta la severidad de las alertas retenidas sin
+    serializar sus mensajes ni sus metadatos. La consulta de alertas conserva su límite y filtro.
 - [x] **P2-11** Contratos desplegables por estudiantes: `CONTRACT_DEPLOY`/`CONTRACT_CALL` sobre una VM de
   pila hecha a mano (~500 líneas) con gas pagado en puntos de testnet. Nunca ejecutar Python del
   estudiante con `exec()`. Para Solidity, laboratorios aparte en una testnet pública (Sepolia), no

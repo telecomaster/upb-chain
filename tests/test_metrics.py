@@ -1,12 +1,15 @@
 """P2-10: /metrics en formato Prometheus, registros independientes y control de acceso."""
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 from api.cliente_asgi import ClienteASGI
 
 from blockchain.core.transaction import Transaction, TransactionType
 from blockchain.core.wallet import Wallet
+from security.monitor import SecurityAlert
 from tests.helpers import make_app
 
 REMOTO = ("10.0.0.5", 1234)
@@ -23,6 +26,11 @@ def _valor(texto: str, serie: str) -> float:
     m = re.search(r"^" + re.escape(serie) + r" (\S+)$", texto, re.M)
     assert m, f"serie {serie} no encontrada en:\n{texto}"
     return float(m.group(1))
+
+
+def _severidades(respuesta):
+    assert respuesta.status_code == 200
+    return re.findall(r'^upb_alerts\{severity="([^"]+)"\} (\S+)$', respuesta.text, re.M)
 
 
 def _tx_firmada(ana: Wallet, nonce: int) -> dict:
@@ -109,3 +117,98 @@ def test_tx_limitada_se_cuenta(tmp_path):
     t = c.get("/metrics").text
     assert _valor(t, 'upb_tx_total{result="rate_limited"}') == 1
     assert _valor(t, 'upb_alerts{severity="WARNING"}') >= 1
+
+
+def test_metrics_cuenta_el_historial_sin_serializar_alertas(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    nodo = app.state.node
+    cliente = ClienteASGI(app)
+    serializaciones = []
+    original = SecurityAlert.to_dict
+
+    def contar(alerta):
+        serializaciones.append(alerta)
+        return original(alerta)
+
+    try:
+        for i in range(52):
+            nodo.security_monitor.on_unknown_peer(f"par-sintetico-{i}")
+        nodo.security_monitor.on_chain_reorg(1)
+        nodo.security_monitor.on_chain_reorg(3)
+
+        with monkeypatch.context() as parche:
+            parche.setattr(SecurityAlert, "to_dict", contar)
+            assert _severidades(cliente.get("/metrics")) == [
+                ("INFO", "52.0"), ("WARNING", "1.0"), ("CRITICAL", "1.0"),
+            ]
+
+        recientes = cliente.get("/security/alerts")
+        assert recientes.status_code == 200
+        alertas = recientes.json()["alerts"]
+        assert len(alertas) == 50
+        assert [a["metadata"]["peer"] for a in alertas[:-2]] == [
+            f"par-sintetico-{i}" for i in range(4, 52)
+        ]
+        assert [(a["level"], a["metadata"]["depth"]) for a in alertas[-2:]] == [
+            ("WARNING", 1), ("CRITICAL", 3),
+        ]
+
+        filtradas = cliente.get("/security/alerts", params={"level": "INFO"})
+        assert filtradas.status_code == 200
+        assert [a["metadata"]["peer"] for a in filtradas.json()["alerts"]] == [
+            f"par-sintetico-{i}" for i in range(2, 52)
+        ]
+    finally:
+        nodo.blockchain.close()
+
+    reapertura = make_app(tmp_path)
+    try:
+        assert _severidades(ClienteASGI(reapertura).get("/metrics")) == [
+            ("INFO", "0.0"), ("WARNING", "0.0"), ("CRITICAL", "0.0"),
+        ]
+    finally:
+        reapertura.state.node.blockchain.close()
+    assert len(serializaciones) == 0
+
+
+def test_metrics_ve_la_alerta_mientras_su_publicacion_esta_pausada(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    nodo = app.state.node
+    cliente = ClienteASGI(app)
+    entro = Event()
+    liberar = Event()
+    publicados = []
+    publicar = nodo.events.publish
+
+    def publicar_despues_de_liberar(evento, datos):
+        entro.set()
+        if liberar.wait(timeout=15):
+            publicar(evento, datos)
+            publicados.append((evento, datos))
+
+    def fallo_serializacion(_alerta):
+        pytest.fail("El scrape serializó el contenido de la alerta")
+
+    monkeypatch.setattr(nodo.events, "publish", publicar_despues_de_liberar)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as hilos:
+            emision = hilos.submit(nodo.security_monitor.on_unknown_peer, "par-pausado")
+            try:
+                assert entro.wait(timeout=5)
+                esperado = [("INFO", "1.0"), ("WARNING", "0.0"), ("CRITICAL", "0.0")]
+                with monkeypatch.context() as parche:
+                    parche.setattr(SecurityAlert, "to_dict", fallo_serializacion)
+                    scrape = hilos.submit(cliente.get, "/metrics")
+                    assert _severidades(scrape.result(timeout=5)) == esperado
+                assert publicados == []
+            finally:
+                liberar.set()
+            emision.result(timeout=5)
+
+        [(evento, datos)] = publicados
+        assert (evento, datos["level"], datos["event_type"], datos["metadata"]["peer"]) == (
+            "alert", "INFO", "UNKNOWN_PEER", "par-pausado",
+        )
+        assert _severidades(cliente.get("/metrics")) == esperado
+    finally:
+        nodo.blockchain.close()
