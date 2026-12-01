@@ -99,13 +99,13 @@ async function preparar(caso, conSubtle = true) {
   const peticiones = new Map();
   const solicitudes = [];
   const respuesta = (valor, status = 200) => ({ ok: status === 200, status, json: async () => valor });
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url, { signal }) => {
     solicitudes.push(url);
     assert.ok(Object.hasOwn(respuestas, url), url);
     const bloqueo = peticiones.get(url);
     if (!bloqueo) return respuesta(respuestas[url]);
     peticiones.delete(url);
-    bloqueo.inicio.resolver();
+    bloqueo.inicio.resolver(signal);
     return bloqueo.fin.promesa;
   };
   globalThis.document = { getElementById: campo, createElement: elemento, body: { dataset: {} } };
@@ -182,8 +182,76 @@ async function preparar(caso, conSubtle = true) {
     assert.deepEqual(revelados(), lineas(paquete));
   }
   return { campo, seleccionar, ver, comprobar, diferir, diferirHash, archivo, salida, subir, revelar, revelados,
-    esperar, solicitudes };
+    esperar, solicitudes, get url() { return urlVisible; } };
 }
+
+function comprobarIdInvalido(kiosco, entrada) {
+  assert.equal(kiosco.campo('id').value, entrada);
+  assert.match(kiosco.campo('aviso-cam').textContent, /ID no válido/u);
+  assert.equal(kiosco.campo('resultado').hidden, true);
+  assert.equal(kiosco.url, '/kiosco');
+  assert.equal(kiosco.archivo.value, '');
+  assert.equal(kiosco.archivo.files.length, 0);
+  for (const campo of ['veredicto', 'motivo', 'detalle', 'prueba', 'pbft', 'divulgacion-res']) {
+    assert.equal(kiosco.campo(campo).textContent, '', campo);
+  }
+}
+
+for (const [caso, entrada] of [['vacío', ''], ['malformado', 'diploma-incompleto']]) {
+  test('un ID manual ' + caso + ' quita el resultado y la divulgación del diploma anterior', async () => {
+    const kiosco = await preparar('manual-' + caso);
+    await kiosco.ver(a.id);
+    await kiosco.revelar(a.paquete);
+    const peticiones = [...kiosco.solicitudes];
+
+    kiosco.seleccionar(entrada);
+    comprobarIdInvalido(kiosco, entrada);
+    assert.deepEqual(kiosco.solicitudes, peticiones);
+
+    await kiosco.ver(b.id);
+    assert.equal(kiosco.campo('aviso-cam').textContent, '');
+    await kiosco.revelar(b.paquete);
+  });
+}
+
+test('un ID manual inválido cancela la consulta y la lectura QR pendientes', async () => {
+  const kiosco = await preparar('manual-invalido-con-pendientes');
+  const video = kiosco.campo('video');
+  const camara = simularCamara(video);
+  const consulta = kiosco.diferir(ruta(a.id));
+  kiosco.seleccionar(a.id);
+  const senal = await consulta.inicio;
+  const lectura = camara.diferirDeteccion();
+  kiosco.campo('btn-escanear').emitir('click');
+  await lectura.inicio;
+
+  kiosco.seleccionar('incompleto');
+  const pista = camara.solicitudes[0].pista;
+  const camaraCerrada = video.hidden && pista.readyState === 'ended';
+  consulta.liberar();
+  lectura.leer(b.id);
+  await siguienteTurno();
+
+  assert.equal(senal.aborted, true);
+  assert.equal(camaraCerrada, true);
+  assert.deepEqual(kiosco.solicitudes, [ruta(a.id)]);
+  comprobarIdInvalido(kiosco, 'incompleto');
+});
+
+test('un envío manual inválido impide que reaparezca una divulgación en comprobación', async () => {
+  const kiosco = await preparar('manual-invalido-con-divulgacion');
+  await kiosco.ver(a.id);
+  const hash = kiosco.diferirHash();
+  kiosco.subir(a.paquete);
+  await hash.inicio;
+
+  kiosco.seleccionar('');
+  hash.liberar();
+  await siguienteTurno();
+
+  assert.equal(kiosco.salida.textContent, '');
+  comprobarIdInvalido(kiosco, '');
+});
 
 test('al verificar otro diploma se retiran el archivo y los campos visibles de inmediato', async () => {
   const kiosco = await preparar('cambio');

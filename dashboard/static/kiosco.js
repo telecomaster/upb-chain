@@ -219,20 +219,22 @@ function fila(k, v) {
 
 async function verificar(id) {
   consultaActiva?.abort();
-  consultaActiva = new AbortController();
-  const { signal } = consultaActiva;
+  consultaActiva = null;
   const $ = (s) => document.getElementById(s);
   // La divulgación pertenece a la consulta anterior, incluso si el archivo aún se está leyendo.
   raizCampos = null;
   versionDivulgacion++;
   $('archivo').value = '';
   $('divulgacion-res').replaceChildren();
-  $('resultado').hidden = false;
+  $('resultado').hidden = !id;
   const veredicto = $('veredicto'), detalle = $('detalle'), prueba = $('prueba'), motivo = $('motivo');
   detalle.replaceChildren(); prueba.textContent = ''; prueba.className = 'prueba';
   $('pbft').textContent = ''; motivo.textContent = '';
-  veredicto.textContent = 'Verificando…'; veredicto.className = 'veredicto';
-  history.replaceState(null, '', '/kiosco/' + id);
+  veredicto.textContent = id ? 'Verificando…' : ''; veredicto.className = 'veredicto';
+  history.replaceState(null, '', id ? '/kiosco/' + id : '/kiosco');
+  if (!id) return;
+  consultaActiva = new AbortController();
+  const { signal } = consultaActiva;
   let st;
   try {
     st = await getJson('/credentials/verify/' + encodeURIComponent(id), signal);
@@ -316,8 +318,8 @@ function detenerEscaneo() {
 
 function verificarSeleccion(id) {
   detenerEscaneo();
-  document.getElementById('aviso-cam').textContent = '';
-  document.getElementById('id').value = id;
+  document.getElementById('aviso-cam').textContent = id ? '' : 'ID no válido.';
+  if (id) document.getElementById('id').value = id;
   verificar(id);
 }
 
@@ -394,8 +396,7 @@ async function cargarDivulgacion(selector) {
 if (typeof document !== 'undefined') {
   document.getElementById('form-id').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const id = extraerId(document.getElementById('id').value);
-    if (id) verificarSeleccion(id); else document.getElementById('aviso-cam').textContent = 'ID no válido.';
+    verificarSeleccion(extraerId(document.getElementById('id').value));
   });
   document.getElementById('btn-escanear').addEventListener('click', escanear);
   document.getElementById('archivo').addEventListener('change', (e) => cargarDivulgacion(e.target));

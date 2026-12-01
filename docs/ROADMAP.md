@@ -133,6 +133,9 @@ Flujos de trabajo y orden de dependencias:
   que quiera. Paso previo a ZKP.
   - [x] El kiosco retira el archivo y los campos divulgados al iniciar otra verificación.
     Las consultas y las lecturas de archivos anteriores no modifican el resultado vigente.
+  - [x] Si el ID enviado está vacío o es inválido, el kiosco anuncia el error, retira el
+    resultado y los campos divulgados y vuelve a la URL general. Cancela la cámara y descarta
+    las respuestas pendientes de verificación y divulgación.
 - [x] **P1-3 Verificación por QR.** `GET /credentials/{id}/qr` (PNG) apuntando a una página pública
   `http` de verificación (estado, bloque, confirmaciones, emisor). `qrcode` ya está en requirements.
   - [x] El veredicto, el QR y el enlace público del dashboard corresponden a la credencial
