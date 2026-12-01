@@ -35,7 +35,7 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     usa las rutas de admisión, minado y confirmación de un nodo PoW aislado con votos sintéticos
     firmados. Compara la mediana y el p95 con y sin consultas concurrentes de analítica.
     Con el entorno virtual activo, pruebe `python scripts/experiments/latencia_confirmacion.py --bloques 2
-    --tx-por-bloque 2`. Sigue pendiente medir la confirmación sostenida en LAN.
+    --tx-por-bloque 2`. La medición PBFT en LAN se detalla a continuación.
     - [x] **Evidencia de confirmación PoW.** El arnés registra la llegada de las pruebas del lote
       antes de verificarlas. Solo informa confirmaciones si las pruebas corresponden a los votos
       enviados y el bloque cumple la prueba de trabajo.
@@ -47,7 +47,8 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     hasta observar la prueba Merkle en las cuatro réplicas y exige un certificado PBFT válido.
     Con `p2p_address_scope="private-lan"`, el manifiesto coteja las direcciones P2P
     privadas anunciadas y conserva todos los destinos HTTP en loopback.
-    La medición sostenida en LAN requiere una red desechable y una ventana de release.
+    - [x] En dos redes desechables se certificaron 32 votos por fase en LAN, con y sin analítica (#4).
+      El [informe de hardware](benchmark_hardware.md) recoge carga, duración, mediana, p95 y respuestas HTTP.
   - [x] **Fases PBFT por turnos.** Con `--secuencial`, el arnés de loopback espera el recambio
     de red en la terminal y comprueba la segunda fase justo antes de enviar votos. Si el
     recambio se rechaza o falla la comprobación, el informe conserva los resultados de la primera.

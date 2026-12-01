@@ -1,7 +1,30 @@
 # Benchmark de hardware (P1-10)
 
-Estado: se registraron tres corridas completas en cada una de dos Raspberry Pi 5 el 2026-11-30.
-Los resultados siguientes son mediciones locales en proceso, no una medición de la red LAN.
+El 2026-12-01 se midió la confirmación PBFT entre dos Raspberry Pi 5 en LAN.
+Las mediciones en proceso del 2026-11-30 se describen más abajo.
+
+## Confirmación PBFT en LAN con y sin consultas de analítica (#4)
+
+Se preparó una red desechable por fase con cuatro réplicas y mTLS, dos réplicas por equipo.
+Los servidores ejecutaron la revisión `6a5052a`. El cliente programó 32 votos sintéticos por fase,
+uno cada dos segundos (0,5 votos/s), con sondeo cada 0,5 s y hasta 10 s de drenaje.
+Primero se midió la red sin consultas. En la segunda fase el cliente lanzó dos consultas de
+analítica por turno cuando habían terminado las anteriores.
+
+| Fase | Duración efectiva (s) | Votos certificados / programados | Mediana (ms) | p95 (ms) | Lecturas HTTP totales | Analítica HTTP 200 / 503 |
+|---|---:|---:|---:|---:|---:|---:|
+| Sin analítica | 63,931 | 32 / 32 | 953,974 | 1672,540 | 713 | 0 / 0 |
+| Con analítica | 62,677 | 32 / 32 | 866,987 | 1484,444 | 821 | 50 / 14 |
+
+La latencia se cuenta desde el envío del voto hasta la recepción de su prueba de inclusión
+en las cuatro réplicas. Para incluir el voto en los percentiles se exigió además un certificado
+PBFT válido. Se admitieron y certificaron todos los votos. Con 32 observaciones, el p95
+corresponde al valor en la posición 31 al ordenar las latencias de menor a mayor.
+
+Se midió una sola pareja de fases en orden fijo y con una sola tasa de llegada. El menor p95
+observado en la segunda fase no permite atribuir una mejora a la analítica ni estimar la
+capacidad máxima de la red. Los servicios académicos respondieron en las comprobaciones
+realizadas antes, durante y después del ensayo.
 
 ## Qué se mide y cómo
 

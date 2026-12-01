@@ -13,6 +13,10 @@ Con --secuencial, iniciar solo la red sin analítica y hacer el recambio al avis
 
 La latencia en milisegundos incluye la admisión y el sondeo hasta recibir las cuatro
 pruebas de inclusión. La métrica certificada exige además el cuórum PBFT válido.
+Cada fase admite de 1 a 32 votos a intervalos de 0,5 a 2 segundos. Por ejemplo,
+--votes 32 --interval 2 programa 62 segundos entre el primer y el último voto.
+duracion_s mide el tiempo efectivo desde el inicio de la carga hasta el fin de
+la observación, incluido el drenaje utilizado. No incluye la preparación previa.
 La salida JSON agrega conteos y mediana/p95 por fase sin incluir el manifiesto.
 """
 import argparse
@@ -39,8 +43,9 @@ from blockchain.core.wallet import Wallet
 from scripts.verificar_prueba import verificar, verificar_certificado
 
 REPLICAS = 4
-MAX_VOTOS = 8
-MAX_LECTURAS = 400
+MAX_VOTOS = 32
+LECTURAS_BASE = 400
+LECTURAS_POR_VOTO = 50
 MAX_RONDAS_PRUEBAS = 2
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_MANIFIESTO = 32 * 1024
@@ -131,9 +136,10 @@ def _normalizar(manifiesto):
 class _HTTP:
     """Cliente con plazo total por consulta y límite de lecturas por fase."""
 
-    def __init__(self, cliente, antes_de_leer=None):
+    def __init__(self, cliente, antes_de_leer=None, *, max_lecturas=LECTURAS_BASE):
         self.cliente = cliente
         self.antes_de_leer = antes_de_leer
+        self.max_lecturas = max_lecturas
         self.lecturas = 0
 
     async def pedir(self, replica, ruta, *, tx=None, estados=(200,), sin_cuerpo=False):
@@ -141,7 +147,7 @@ class _HTTP:
         if metodo == "GET":
             if self.antes_de_leer is not None:
                 self.antes_de_leer()
-            _exigir(self.lecturas < MAX_LECTURAS, "Presupuesto de lecturas agotado")
+            _exigir(self.lecturas < self.max_lecturas, "Presupuesto de lecturas agotado")
             self.lecturas += 1
         # No propagar el origen, la carga ni la respuesta cruda a la salida.
         try:
@@ -525,6 +531,7 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
         motivo = "Quedaron turnos omitidos o votos sin confirmación certificada"
     return {
         "completo": completo, "motivo": motivo,
+        "duracion_s": round(perf_counter() - inicio, 3),
         "programadas": len(votos), "omitidas": len(votos) - len(iniciadas),
         "intentadas": len(iniciadas), "admitidas": conteos["admitidas"],
         "ambiguas": conteos["ambiguas"], "rechazadas": conteos["rechazadas"],
@@ -556,9 +563,10 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
             "Las fases requieren despliegues desechables distintos")
     for campo in ("genesis_hash", "transfer_activation_height", "p2p_tls"):
         _exigir(base[campo] == carga[campo], "Las fases requieren parámetros equivalentes")
+    max_lecturas = max(LECTURAS_BASE, LECTURAS_POR_VOTO * votes)
     resultado = {"parametros": {"votos_por_fase": votes, "intervalo_s": interval,
                                 "drenaje_s": drain, "sondeo_s": SONDEO,
-                                "max_lecturas_por_fase": MAX_LECTURAS}}
+                                "max_lecturas_por_fase": max_lecturas}}
 
     def comprobar_corte():
         if stop_event is not None and stop_event.is_set():
@@ -589,7 +597,7 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
                     await between_phases()
                     comprobar_corte()
                     cliente = await abrir_cliente()
-                http = _HTTP(cliente, comprobar_corte)
+                http = _HTTP(cliente, comprobar_corte, max_lecturas=max_lecturas)
                 try:
                     async with asyncio.timeout(LIMITE_PREFLIGHT):
                         # La vista puede cambiar mientras se ejecuta la otra fase.

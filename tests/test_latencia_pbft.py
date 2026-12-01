@@ -255,7 +255,7 @@ def test_manifiesto_lan_rechaza_destinos_fuera_del_alcance(fases, caso):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limites", [
-    {"votes": 0}, {"votes": 999}, {"votes": True}, {"interval": 0.001}, {"drain": float("inf")},
+    {"votes": 0}, {"votes": 33}, {"votes": True}, {"interval": 0.001}, {"drain": float("inf")},
 ])
 async def test_rechaza_carga_fuera_de_presupuesto(fases, limites):
     solicitudes = []
@@ -263,6 +263,19 @@ async def test_rechaza_carga_fuera_de_presupuesto(fases, limites):
         await measure(*(f.manifiesto for f in fases), **limites,
                       transport=transporte(fases, solicitudes))
     assert not solicitudes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("votos,lecturas", [(8, 400), (9, 450), (32, 1600)])
+async def test_presupuesto_sostenido_acotado(fases, votos, lecturas):
+    corte = asyncio.Event()
+    corte.set()
+    resultado = await measure(*(f.manifiesto for f in fases), votes=votos, stop_event=corte)
+    assert resultado["parametros"]["max_lecturas_por_fase"] == lecturas
+
+
+def test_percentiles_de_muestra_sostenida():
+    assert latencia_pbft._latencias(range(32, 0, -1)) == {"mediana": 16.5, "p95": 31}
 
 
 @pytest.mark.asyncio
@@ -274,6 +287,7 @@ async def test_fases_equivalentes_con_pruebas_y_certificados(fases):
     base, analitica = resultado["sin_analitica"], resultado["con_analitica"]
     assert base["lecturas_analitica"] == {} and sum(analitica["lecturas_analitica"].values()) == 4
     for fase in (base, analitica):
+        assert fase["duracion_s"] >= 0.5
         assert fase["intentadas"] == fase["admitidas"] == fase["observadas"] == fase["certificadas"] == 2
     assert sum(r.method == "POST" for r in solicitudes) == 4
     assert sum(r.url.path.endswith("/proof") for r in solicitudes) >= 16
