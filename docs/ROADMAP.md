@@ -376,6 +376,8 @@ Flujos de trabajo y orden de dependencias:
     pantalla, incluso cuando dos diplomas tienen el mismo título.
   - [x] Al actualizar la billetera, el foco de teclado vuelve a la misma descarga firmada.
     Si el enlace desaparece, el foco vuelve al botón Actualizar.
+  - [x] El listado del estudiante comprueba la disponibilidad de las insignias fuera del ciclo
+    de la API, de modo que la ruta de salud sigue disponible mientras se consulta el disco.
 - [x] **Descarga del Open Badge desde ambas Pi (P2-3).** Un solo directorio de emisión
   alimenta las réplicas de la LAN. En una cadena de laboratorio, el estudiante cambió
   de nodo y descargó el mismo SVG; el empleador detectó la revocación en ese archivo.

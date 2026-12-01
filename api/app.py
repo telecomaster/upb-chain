@@ -2083,6 +2083,10 @@ async def credential_history(credential_id: str, node: NodeState = Depends(get_n
 @router.get("/credentials/student/{address}")
 async def get_student_credentials(address: str, node: NodeState = Depends(get_node)):
     """Lista diplomas confirmados con su vigencia al momento de la consulta."""
+    return await asyncio.to_thread(_listado_diplomas_estudiante, node, address)
+
+
+def _listado_diplomas_estudiante(node: NodeState, address: str) -> dict:
     estado = _credentials(node)
     credenciales = estado.get_student_credentials(address)
     for cred in credenciales:
