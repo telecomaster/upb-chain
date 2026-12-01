@@ -1,5 +1,5 @@
 """
-Exporta la cadena de ``chain.db`` a un JSON legible (P2-4).
+Exporta los bloques a JSON o crea un respaldo completo de SQLite (P2-4).
 
 Desde P2-4 el nodo guarda la cadena en SQLite (``<DATA_DIR>/chain.db``). Este
 script deja la cadena como la lista de bloques de antes (``Block.to_dict()``),
@@ -10,21 +10,32 @@ salida tampoco puede sobrescribir los originales archivados al migrar desde JSON
 Uso (desde la raíz del repo):
     venv\\Scripts\\python.exe scripts\\exportar_cadena.py [DATA_DIR] [-o salida.json]
 
+Con ``--respaldo-sqlite DESTINO`` se crea una copia nueva de la base completa,
+incluso con el nodo encendido. Para restaurarla, copie el respaldo como
+``chain.db`` en un DATA_DIR vacío y arranque con la misma configuración de red
+y réplicas. La validación completa se activa con REVALIDATE_ON_START=full.
+
 Sin DATA_DIR se usa el de la configuración (.env / variables de entorno). Sin
 ``-o`` se escribe ``<DATA_DIR>/chain_export.json``. Con ``-o -`` se imprime; la salida redirigida usa UTF-8.
 
-Nota: renombrar la exportación a ``chain.json`` en un DATA_DIR SIN chain.db hace
-que el nodo la importe (con validación completa) al arrancar.
+La exportación JSON contiene solo bloques. En PoW puede importarse como
+``chain.json`` en un DATA_DIR vacío. La restauración de PBFT necesita el
+respaldo SQLite, que incluye los certificados de commit.
 """
 import argparse
 import json
+import os
 import re
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from blockchain.core.storage import ChainStore, StorageError  # noqa: E402
+from blockchain.core.block import GENESIS_HASH  # noqa: E402
+from blockchain.core.storage import ChainStore, SCHEMA_VERSION, StorageError  # noqa: E402
 
 
 def exportar(data_dir: Path) -> list:
@@ -34,6 +45,33 @@ def exportar(data_dir: Path) -> list:
         return store.load_blocks()
     finally:
         store.close()
+
+
+def respaldar_sqlite(data_dir: Path, destino: Path) -> None:
+    """Publica una copia SQLite consistente con un nombre nuevo."""
+    origen = data_dir / "chain.db"
+    if _es_archivo_sqlite(destino, origen) or os.path.lexists(destino):
+        raise StorageError("el respaldo requiere un destino nuevo fuera de los archivos de SQLite")
+    uri = origen.resolve().as_uri() + "?mode=ro"
+    # Copiar en el mismo volumen permite publicar el archivo completo de forma atómica.
+    with TemporaryDirectory(dir=destino.parent) as carpeta:
+        copia = Path(carpeta) / "chain.db"
+        with closing(sqlite3.connect(uri, uri=True)) as lectura, closing(sqlite3.connect(copia)) as escritura:
+            lectura.backup(escritura, pages=256)
+            version = escritura.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+            genesis = escritura.execute("SELECT hash FROM blocks WHERE height=0").fetchone()
+            if version != (str(SCHEMA_VERSION),) or genesis != (GENESIS_HASH,):
+                raise StorageError("la base no contiene un historial UPB-Chain de esquema compatible")
+            if escritura.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise StorageError("falló la comprobación de integridad del respaldo")
+        # Un diario huérfano del mismo nombre podría aplicarse al abrir el respaldo.
+        if any(os.path.lexists(str(destino) + sufijo) for sufijo in ("-wal", "-shm", "-journal")):
+            raise StorageError("el destino tiene archivos auxiliares de SQLite")
+        # Ambos mecanismos fallan si otro proceso creó el destino durante la copia.
+        if os.name == "nt":
+            os.rename(copia, destino)
+        else:
+            os.link(copia, destino)
 
 
 def _es_archivo_sqlite(salida: Path, base: Path) -> bool:
@@ -65,15 +103,25 @@ def _es_archivo_migrado(salida: Path, data_dir: Path) -> bool:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="Exporta chain.db a JSON (P2-4).")
+    parser = argparse.ArgumentParser(description="Exporta bloques a JSON o crea un respaldo SQLite restaurable (P2-4).")
     parser.add_argument("data_dir", nargs="?", help="directorio de datos del nodo")
-    parser.add_argument("-o", "--salida", help="archivo de salida ('-' = pantalla)")
+    formato = parser.add_mutually_exclusive_group()
+    formato.add_argument("--respaldo-sqlite", type=Path, metavar="DESTINO",
+                         help="crea un archivo SQLite nuevo con bloques, estado y certificados PBFT")
+    formato.add_argument("-o", "--salida", help="archivo de salida ('-' = pantalla)")
     args = parser.parse_args(argv)
     if args.data_dir:
         data_dir = Path(args.data_dir)
     else:
         from config import load_settings
         data_dir = Path(load_settings().data_dir)
+    if args.respaldo_sqlite is not None:
+        try:
+            respaldar_sqlite(data_dir, args.respaldo_sqlite)
+        except (OSError, sqlite3.Error, StorageError) as e:
+            parser.exit(1, f"No se pudo crear el respaldo: {e}\n")
+        print("Respaldo SQLite creado.")
+        return
     salida = Path(args.salida) if args.salida else data_dir / "chain_export.json"
     if args.salida != "-" and _es_archivo_sqlite(salida, data_dir / "chain.db"):
         parser.error("el destino de exportación coincide con un archivo de SQLite")
