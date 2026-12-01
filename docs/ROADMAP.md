@@ -35,6 +35,9 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     firmados. Compara la mediana y el p95 con y sin consultas concurrentes de analítica.
     Con el entorno virtual activo, pruebe `python scripts/experiments/latencia_confirmacion.py --bloques 2
     --tx-por-bloque 2`. Sigue pendiente medir la confirmación sostenida en LAN.
+    - [x] **Evidencia de confirmación PoW.** El arnés registra la llegada de las pruebas del lote
+      antes de verificarlas. Solo informa confirmaciones si las pruebas corresponden a los votos
+      enviados y el bloque cumple la prueba de trabajo.
   - [x] **Arnés PBFT por HTTP en loopback.** `scripts/experiments/latencia_pbft.py` compara votos
     sintéticos en dos redes desechables de cuatro réplicas, con y sin consultas de analítica.
     Comprueba identidad, membresía y topología antes de escribir. Registra mediana y p95

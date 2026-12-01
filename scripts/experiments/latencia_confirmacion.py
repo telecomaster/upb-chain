@@ -3,6 +3,7 @@
 Cada fase usa los mismos lotes de votos firmados en una cadena temporal nueva. HTTP se
 ejecuta en el mismo proceso por ASGI y el transporte P2P queda detenido. La latencia
 incluye la admisión, la espera del lote, el minado y la lectura de la prueba Merkle.
+La lectura se cronometra al recibir la respuesta. Las pruebas se verifican después.
 
 Uso: python scripts/experiments/latencia_confirmacion.py --bloques 8 --tx-por-bloque 8
 """
@@ -28,6 +29,7 @@ sys.path.insert(0, str(RAIZ))
 from blockchain.core.transaction import Transaction, TransactionType  # noqa: E402
 from blockchain.core.wallet import Wallet  # noqa: E402
 from config import Settings, build_settings  # noqa: E402
+from scripts.verificar_prueba import verificar  # noqa: E402
 
 MAX_BLOQUES = 32
 MAX_TX_POR_BLOQUE = 32
@@ -35,6 +37,13 @@ MAX_TX_POR_FASE = 128
 LIMITE_SEGUNDOS = 25
 DIFICULTAD_INICIAL = 6
 CONSULTAS_POR_BLOQUE = 2
+
+
+class ConfirmacionInvalida(RuntimeError):
+    """La evidencia de una confirmación PoW no pasó la verificación."""
+
+    def __init__(self):
+        super().__init__("Evidencia de confirmación PoW inválida")
 
 
 @contextmanager
@@ -88,22 +97,38 @@ async def _confirmar_lote(cliente, lote, altura):
             raise RuntimeError(f"Admisión inesperada para la transacción {tx['tx_id']}")
         envios[tx["tx_id"]] = inicio
 
-    minado = _json_ok(await cliente.post("/blocks/mine"))
-    latencias = []
+    minado = await cliente.post("/blocks/mine")
+    if minado.status_code != 200:
+        raise RuntimeError(f"POST /blocks/mine: HTTP {minado.status_code}")
+    lecturas = []
     for tx_id, inicio in envios.items():
         respuesta = await cliente.get(f"/tx/{tx_id}/proof")
-        observada = perf_counter()
-        prueba = _json_ok(respuesta)
-        if (prueba["tx_id"] != tx_id or prueba["block_index"] != altura
-                or prueba["block_hash"] != minado["block"]["hash"]):
-            raise RuntimeError(f"Confirmación inesperada para la transacción {tx_id}")
-        latencias.append((observada - inicio) * 1000)
-    return latencias
+        lecturas.append((tx_id, respuesta, (perf_counter() - inicio) * 1000))
+
+    try:
+        bloque = minado.json()["block"]
+        indice = bloque["header"]["index"]
+        incluidas = {tx["tx_id"]: tx for tx in bloque["transactions"]}
+        if (type(indice) is not int or indice != altura
+                or any(incluidas.get(tx["tx_id"]) != tx for tx in lote)):
+            raise ConfirmacionInvalida()
+        for tx_id, respuesta, _ in lecturas:
+            if respuesta.status_code != 200:
+                raise ConfirmacionInvalida()
+            prueba = respuesta.json()
+            if (prueba["tx_id"] != tx_id or type(prueba["block_index"]) is not int
+                    or prueba["block_index"] != altura or prueba["block_hash"] != bloque["hash"]
+                    or not isinstance(prueba["proof"], list) or verificar(prueba, bloque)):
+                raise ConfirmacionInvalida()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ConfirmacionInvalida() from None
+    return [latencia for _, _, latencia in lecturas]
 
 
 async def _medir_fase(app, lotes, con_analitica):
     latencias = []
     estados = Counter()
+    fallo = None
     transporte = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
     try:
         async with httpx.AsyncClient(transport=transporte, base_url="http://localhost") as cliente:
@@ -121,10 +146,15 @@ async def _medir_fase(app, lotes, con_analitica):
                     if codigo not in (200, 503):
                         raise RuntimeError(f"GET /ai/analytics: HTTP {codigo}")
                     estados[str(codigo)] += 1
+    except* ConfirmacionInvalida as errores:
+        fallo = errores.exceptions[0]
     finally:
         app.state.node.mining_stop.set()
         app.state.node.blockchain.close()
 
+    # Python 3.11.2 vuelve a agrupar el error si se lanza dentro de except*.
+    if fallo is not None:
+        raise fallo
     ordenadas = sorted(latencias)
     p95 = ordenadas[math.ceil(0.95 * len(ordenadas)) - 1]
     return {
@@ -189,6 +219,8 @@ def main():
                 resultado = asyncio.run(_medir(args.bloques, args.tx_por_bloque, directorio))
             except TimeoutError:
                 parser.exit(1, f"Tiempo máximo de medición superado ({LIMITE_SEGUNDOS} s)\n")
+            except ConfirmacionInvalida as error:
+                parser.exit(1, f"{error}\n")
     print(json.dumps(resultado))
 
 

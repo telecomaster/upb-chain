@@ -1,4 +1,4 @@
-"""Aceptación del arnés de confirmación por su entrada de línea de comandos."""
+"""Aceptación del arnés de confirmación por la CLI y las rutas ASGI locales."""
 
 import json
 import math
@@ -7,7 +7,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+import httpx
 import pytest
+
+from scripts import verificar_prueba
+from scripts.experiments import latencia_confirmacion
 
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -71,3 +75,80 @@ def test_cli_rechaza_carga_fuera_de_los_limites(bloques, tx_por_bloque):
     assert not resultado.stdout
     assert "--bloques" in resultado.stderr
     assert "--tx-por-bloque" in resultado.stderr
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alteracion", ["camino", "otra-hoja"])
+async def test_omite_informe_si_la_evidencia_merkle_es_incorrecta(tmp_path, monkeypatch, alteracion):
+    bloque = primer_voto = None
+    pruebas_alteradas = 0
+
+    class TransporteDeControl(httpx.ASGITransport):
+        async def handle_async_request(self, solicitud):
+            nonlocal bloque, primer_voto, pruebas_alteradas
+            respuesta = await super().handle_async_request(solicitud)
+            ruta = solicitud.url.path
+            if ruta == "/blocks/mine":
+                await respuesta.aread()
+                bloque = respuesta.json()["block"]
+                primer_voto = None
+            if not ruta.endswith("/proof"):
+                return respuesta
+            await respuesta.aread()
+            prueba = respuesta.json()
+            assert not verificar_prueba.verificar(prueba, bloque)
+            if primer_voto is None:
+                primer_voto = prueba
+                return respuesta
+            if alteracion == "otra-hoja":
+                prueba = {**prueba, "leaf": primer_voto["leaf"], "proof": primer_voto["proof"]}
+                assert verificar_prueba.verificar_prueba(prueba["leaf"], prueba["proof"],
+                                                        prueba["merkle_root"])
+            else:
+                prueba["proof"][0]["hash"] = "0" * 64
+            assert verificar_prueba.verificar(prueba, bloque)
+            pruebas_alteradas += 1
+            return httpx.Response(200, json=prueba)
+
+    monkeypatch.setattr(latencia_confirmacion.httpx, "ASGITransport", TransporteDeControl)
+    with latencia_confirmacion._entorno_temporal(tmp_path):
+        with pytest.raises(RuntimeError, match="Evidencia de confirmación PoW inválida"):
+            await latencia_confirmacion._medir(1, 2, tmp_path)
+    assert pruebas_alteradas == 1
+
+
+@pytest.mark.asyncio
+async def test_registra_llegadas_del_lote_antes_de_validar_las_pruebas(tmp_path, monkeypatch):
+    tiempo = 0
+    eventos = []
+
+    class TransporteCronometrado(httpx.ASGITransport):
+        async def handle_async_request(self, solicitud):
+            nonlocal tiempo
+            respuesta = await super().handle_async_request(solicitud)
+            ruta = solicitud.url.path
+            if ruta == "/transactions":
+                tiempo += 0.001
+            elif ruta == "/blocks/mine":
+                tiempo += 0.020
+            elif ruta.endswith("/proof"):
+                tiempo += 0.003
+                eventos.append("llegada")
+            return respuesta
+
+    def verificar_con_demora(*args, **kwargs):
+        nonlocal tiempo
+        tiempo += 1
+        eventos.append("verificacion")
+        return verificar_prueba.verificar(*args, **kwargs)
+
+    monkeypatch.setattr(latencia_confirmacion.httpx, "ASGITransport", TransporteCronometrado)
+    monkeypatch.setattr(latencia_confirmacion, "perf_counter", lambda: tiempo)
+    monkeypatch.setattr(latencia_confirmacion, "verificar", verificar_con_demora, raising=False)
+    with latencia_confirmacion._entorno_temporal(tmp_path):
+        informe = await latencia_confirmacion._medir(1, 2, tmp_path)
+
+    assert eventos == ["llegada", "llegada", "verificacion", "verificacion"] * 2
+    for fase in ("sin_analitica", "con_analitica"):
+        assert informe[fase]["confirmadas"] == 2
+        assert informe[fase]["latencia_ms"] == {"mediana": 26, "p95": 27}
