@@ -1,6 +1,7 @@
 """Coherencia de la configuración de despliegue (sin Docker): .env.example, Compose,
 Prometheus/Grafana, Dockerfile y CI frente a ``Settings``."""
 import re
+import shlex
 from pathlib import Path
 
 import yaml
@@ -99,6 +100,24 @@ def test_dockerfile_dockerignore_y_ci():
     assert "USER upb" in df and "/data" in df
     ignorados = (RAIZ / ".dockerignore").read_text(encoding="utf-8").split()
     assert {"venv/", ".env", "data/", ".git/"} <= set(ignorados)
-    ci = (RAIZ / ".github/workflows/tests.yml").read_text(encoding="utf-8")
-    assert '"3.12"' in ci and "pip install -r requirements.txt" in ci
-    assert "python -m pytest tests -q" in ci
+
+    ci = _yaml(".github/workflows/tests.yml")["jobs"]["pytest"]
+    versiones = ci["strategy"]["matrix"]["python-version"]
+    assert sorted(versiones) == ["3.11", "3.12"]
+    pasos = ci["steps"]
+    configuracion = next(paso["with"] for paso in pasos
+                         if paso.get("uses", "").startswith("actions/setup-python@"))
+    expresion = "${{ matrix.python-version }}"
+    assert configuracion["python-version"] == expresion and configuracion["cache"] == "pip"
+
+    comandos = [paso["run"] for paso in pasos if "run" in paso]
+    assert "python -m pytest tests -q" in comandos
+    instalacion = next(comando for comando in comandos if comando.startswith("python -m pip install "))
+
+    for version in versiones:
+        argumentos = shlex.split(instalacion.replace(expresion, version))
+        assert {"--require-hashes", "--only-binary=:all:", "-r"} <= set(argumentos)
+        ruta_lock = argumentos[argumentos.index("-r") + 1]
+        assert ruta_lock == configuracion["cache-dependency-path"].replace(expresion, version)
+        assert ruta_lock == f"requirements/linux-x86_64-py{version}.txt"
+        assert (RAIZ / ruta_lock).is_file()

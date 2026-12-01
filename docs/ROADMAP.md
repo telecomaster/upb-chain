@@ -210,6 +210,9 @@ Flujos de trabajo y orden de dependencias:
 - [x] **P2-6** Conexiones persistentes con TLS mutuo y lista blanca de nodos. Hecho: una conexión larga por par y canal (`ctl`/`pbft`) con reconexión con backoff; `P2P_TLS=on` (TLS 1.3, `CERT_REQUIRED` en ambos lados, identidad = CN) con CA privada (`scripts/crear_ca.py`, `scripts/emitir_cert_nodo.py`, `security/pki.py`) y `P2P_ALLOWLIST` (en pbft, por defecto los ids de las réplicas; sin TLS solo avisa). Sin CRL. Ver `docs/arquitectura.md` §4.8 y README.
 - [x] **P2-7** Dashboard en vivo por WebSocket/SSE con progreso de minado (`mine_async_friendly`).
 - [x] **P2-8** Docker Compose con 4 nodos y CI en GitHub Actions.
+  - [x] **Dependencias reproducibles en CI.** Las dos versiones de Python de la matriz Linux
+    x86_64 instalan ruedas con versiones y hashes fijados. Cada archivo de
+    `requirements/linux-x86_64-py*.txt` indica su comando de regeneración.
 - [x] **P2-9** Configuración tipada (`pydantic-settings`) y app factory en lugar de globales (desbloquea P0-8).
 - [x] **P2-10** Métricas Prometheus y tablero Grafana (`GET /metrics`, perfil `monitoring` de compose).
 - [x] **P2-11** Contratos desplegables por estudiantes: `CONTRACT_DEPLOY`/`CONTRACT_CALL` sobre una VM de
