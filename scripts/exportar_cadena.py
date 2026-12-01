@@ -58,7 +58,10 @@ def main(argv=None) -> None:
     salida = Path(args.salida) if args.salida else data_dir / "chain_export.json"
     with open(salida, "w", encoding="utf-8") as f:
         f.write(texto)
-    print(f"{len(bloques)} bloques exportados a {salida}")
+    # Una consola con alfabeto limitado puede representar parte de la ruta con escapes.
+    codificacion = sys.stdout.encoding or "utf-8"
+    ruta_visible = str(salida).encode(codificacion, errors="backslashreplace").decode(codificacion)
+    print(f"{len(bloques)} bloques exportados a {ruta_visible}")
 
 
 if __name__ == "__main__":

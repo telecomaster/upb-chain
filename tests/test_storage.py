@@ -381,6 +381,24 @@ def test_script_de_exportacion_escribe_json(tmp_path, directorio):
         bc.close()
 
 
+@pytest.mark.parametrize("salida_explicita", [False, True])
+def test_exportacion_a_ruta_unicode_con_salida_cp1252(tmp_path, monkeypatch, salida_explicita):
+    directorio = tmp_path / "clase 学"
+    bc = _nuevo(directorio)
+    try:
+        esperado = [b.to_dict() for b in bc.chain]
+    finally:
+        bc.close()
+    salida = tmp_path / "sesión 学.json" if salida_explicita else directorio / "chain_export.json"
+    args = ["-o", str(salida)] if salida_explicita else []
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    r = subprocess.run([sys.executable, str(RAIZ / "scripts" / "exportar_cadena.py"),
+                        str(directorio), *args], capture_output=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert b"bloques exportados" in r.stdout
+    assert json.loads(salida.read_text(encoding="utf-8")) == esperado
+
+
 def test_exportacion_por_tuberia_es_utf8(tmp_path, monkeypatch):
     directorio = tmp_path / "nodo"
     bc = _nuevo(directorio)
