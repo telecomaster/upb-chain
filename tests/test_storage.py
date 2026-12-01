@@ -365,6 +365,34 @@ def test_migracion_de_cadena_invalida_falla_y_no_toca_chain_json(tmp_path):
     assert not (viejo / "chain.json.migrated").exists()
 
 
+@pytest.mark.parametrize("conservar_error", [True, False])
+def test_importacion_rechazada_libera_la_base_para_recuperar(tmp_path, conservar_error):
+    original = tmp_path / "chain.json"
+    original.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="Cadena vacía") as error:
+        _nuevo(tmp_path)
+    if not conservar_error:
+        del error
+    assert original.read_text(encoding="utf-8") == "[]"
+
+    # En WAL, el modo exclusivo requiere que el arranque fallido ya haya cerrado su conexión.
+    base = tmp_path / "chain.db"
+    recuperacion = sqlite3.connect(base, timeout=0)
+    try:
+        recuperacion.execute("PRAGMA locking_mode=EXCLUSIVE")
+        recuperacion.execute("BEGIN EXCLUSIVE")
+        recuperacion.rollback()
+    finally:
+        recuperacion.close()
+    base.rename(tmp_path / "chain.rechazada.db")
+    original.rename(tmp_path / "chain.rechazada.json")
+    reintento = _nuevo(tmp_path)
+    try:
+        assert reintento.height == 0
+    finally:
+        reintento.close()
+
+
 @pytest.mark.parametrize("directorio", ["a", "grupo #1%20"])
 def test_script_de_exportacion_escribe_json(tmp_path, directorio):
     bc = _nuevo(tmp_path / directorio)

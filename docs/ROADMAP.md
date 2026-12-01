@@ -309,6 +309,7 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Descarga de la credencial verificable.** La exportación de la VC ejecuta la lectura
     de la cadena y de SQLite fuera del ciclo de la API. La ruta de salud responde durante la espera.
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
+  - [x] Un arranque rechazado al importar JSON libera SQLite inmediatamente y conserva el original para reintentar la recuperación (#11).
   - [x] La exportación de SQLite abre directorios con `#` y `%` en el nombre y conserva
     los caracteres Unicode al enviar el JSON por una tubería en UTF-8. Al guardar un archivo,
     el mensaje de éxito muestra con escapes los caracteres de la ruta que la consola no admite.

@@ -206,13 +206,17 @@ class Blockchain:
         # Bloques que validó por completo el último replace_chain (pruebas y logs).
         self.last_replace_validated = 0
 
-        self._load_or_init()
-        self._reload_mempool()
+        self.store = ChainStore(self.data_dir / "chain.db")
+        try:
+            self._load_or_init()
+            self._reload_mempool()
+        except BaseException:
+            self.store.close()
+            raise
 
     # ── Inicialización (P2-4: chain.db) ──────────────────────────────────────
 
     def _load_or_init(self) -> None:
-        self.store = ChainStore(self.data_dir / "chain.db")
         json_file = self.data_dir / "chain.json"
         bak_file = self.data_dir / "chain.json.bak"
         if self.store.tip_height() is not None:
