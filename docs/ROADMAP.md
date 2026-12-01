@@ -50,6 +50,9 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     iniciar consultas de analítica. Conserva el informe parcial y busca pruebas de los votos ya
     enviados hasta el plazo original o hasta agotar el drenaje desde el corte, lo que suceda
     primero. Un fallo al comprobar la red o la evidencia detiene también la observación.
+  - [x] **Reintento selectivo de pruebas PBFT.** El arnés registra la hora de llegada de la primera
+    prueba válida por réplica y reintenta una vez ante un 404. La confirmación aún requiere
+    pruebas de las cuatro réplicas y un certificado PBFT válido.
   - [x] **Dependencias Python de Raspberry Pi OS Bookworm.** El instalador usa versiones y hashes
     fijados para ARM64 con CPython 3.11. La [guía de despliegue](despliegue_rpi.md#5-instalar-y-arrancar-las-réplicas-setup_rpish-una-vez-por-réplica)
     documenta el comando de actualización y la regeneración del archivo.

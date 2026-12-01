@@ -37,6 +37,7 @@ from scripts.verificar_prueba import verificar, verificar_certificado
 REPLICAS = 4
 MAX_VOTOS = 8
 MAX_LECTURAS = 400
+MAX_RONDAS_PRUEBAS = 2
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_MANIFIESTO = 32 * 1024
 LIMITE_HTTP = 1.0
@@ -267,13 +268,14 @@ async def _consultar_replicas(consulta, replicas):
     return [tarea.result() for tarea in tareas]
 
 
-async def _confirmar(http, replicas, tx_id, bloque, arbol, posicion):
+async def _confirmar(http, replicas, tx_id, bloque, arbol, posicion, llegadas):
     indice = bloque["header"]["index"]
-    respuestas = await _consultar_replicas(lambda replica: _prueba(http, replica, tx_id), replicas)
+    faltantes = [replica for replica in replicas if replica["id"] not in llegadas]
+    respuestas = await _consultar_replicas(lambda replica: _prueba(http, replica, tx_id), faltantes)
     # La respuesta no informa el índice de la hoja. Derivar su camino del bloque.
     hoja = arbol.leaves[posicion]
     camino = arbol.proof(posicion)
-    for _, prueba in respuestas:
+    for replica, (llegada, prueba) in zip(faltantes, respuestas, strict=True):
         if prueba is None:
             continue
         try:
@@ -283,9 +285,10 @@ async def _confirmar(http, replicas, tx_id, bloque, arbol, posicion):
             _exigir(not verificar(prueba, bloque, pbft=True), "Prueba Merkle inválida")
         except (KeyError, TypeError, ValueError):
             raise BenchmarkError("Prueba Merkle inválida") from None
-    if any(prueba is None for _, prueba in respuestas):
-        return None
-    return max(llegada for llegada, _ in respuestas)
+        llegadas[replica["id"]] = llegada
+    if len(llegadas) == len(replicas):
+        return max(llegadas.values())
+    return None
 
 
 async def _certificado(http, primario, bloque, replicas):
@@ -407,6 +410,8 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
         bloques = {}
         arboles = {}
         ubicaciones = {}
+        llegadas_pruebas = {}
+        rondas_pruebas = Counter()
         certificados = set()
         sin_certificado = set()
         proxima_red = inicio + 2
@@ -454,8 +459,12 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
                     continue
                 bloque = bloques[altura]
                 if tx_id not in observadas:
+                    if rondas_pruebas[tx_id] >= MAX_RONDAS_PRUEBAS:
+                        continue
+                    rondas_pruebas[tx_id] += 1
+                    llegadas = llegadas_pruebas.setdefault(tx_id, {})
                     llegada = await _confirmar(http, replicas, tx_id, bloque,
-                                               arboles[altura], posicion)
+                                               arboles[altura], posicion, llegadas)
                     comprobar_plazo()
                     if llegada is None:
                         continue

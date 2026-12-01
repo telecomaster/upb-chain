@@ -1,6 +1,7 @@
 """Aceptación P1-10 del cliente HTTP con datos sintéticos y puertos de loopback."""
 
 import asyncio
+from collections import Counter
 from contextlib import AsyncExitStack
 from io import StringIO
 import json
@@ -633,6 +634,106 @@ async def test_no_cuenta_evidencia_recibida_despues_del_plazo(fases, monkeypatch
     assert fase["latencia_ms"] == {"mediana": None, "p95": None}
     assert fase["motivo"] == "Se agotó el plazo de observación"
     assert fase["observadas"] == int(evidencia == "certificate")
+
+
+def transporte_con_prueba_pendiente(fases, solicitudes, reintento=lambda prueba: prueba):
+    lecturas = Counter()
+    ultima = fases[0].manifiesto["replicas"][-1]
+
+    def responder(request, fase, replica, valor):
+        if fase is fases[0] and request.url.path.endswith("/proof"):
+            lecturas[replica["id"]] += 1
+            if replica is ultima:
+                if lecturas[replica["id"]] == 1:
+                    return httpx.Response(404)
+                return reintento(valor)
+        return valor
+
+    return transporte(fases, solicitudes, responder), lecturas
+
+
+@pytest.mark.asyncio
+async def test_reintenta_solo_la_prueba_pendiente(fases):
+    solicitudes = []
+    trama, lecturas = transporte_con_prueba_pendiente(fases, solicitudes)
+    informe = await measure(*(f.manifiesto for f in fases), votes=1, drain=2, transport=trama)
+
+    assert informe["completo"]
+    fase = informe["sin_analitica"]
+    assert fase["admitidas"] == fase["observadas"] == fase["certificadas"] == 1
+    assert fase["latencia_ms"] == fase["latencia_observada_ms"]
+    assert fase["latencia_ms"]["mediana"] is not None
+    assert sum(r.method == "POST" and r.url.port < 22000 for r in solicitudes) == 1
+    assert lecturas == {"base-0": 1, "base-1": 1, "base-2": 1, "base-3": 2}
+
+
+@pytest.mark.asyncio
+async def test_limita_reintento_de_prueba_que_sigue_pendiente(fases, monkeypatch):
+    solicitudes = []
+    monkeypatch.setattr(latencia_pbft, "SONDEO", 0.05)
+    trama, lecturas = transporte_con_prueba_pendiente(
+        fases, solicitudes, reintento=lambda _: httpx.Response(404),
+    )
+
+    async def cambiar_red():
+        pytest.fail("La primera fase incompleta no debe iniciar el recambio")
+
+    informe = await measure(
+        *(f.manifiesto for f in fases), votes=1, drain=1,
+        between_phases=cambiar_red, transport=trama,
+    )
+
+    assert not informe["completo"] and "con_analitica" not in informe
+    fase = informe["sin_analitica"]
+    assert fase["admitidas"] == 1
+    assert fase["observadas"] == fase["certificadas"] == 0
+    assert fase["latencia_ms"] == fase["latencia_observada_ms"] == {"mediana": None, "p95": None}
+    assert sum(r.method == "POST" for r in solicitudes) == 1
+    assert not any(r.url.path.endswith("/certificate") for r in solicitudes)
+    assert fase["lecturas_http"] <= informe["parametros"]["max_lecturas_por_fase"]
+    assert lecturas == {"base-0": 1, "base-1": 1, "base-2": 1, "base-3": 2}
+
+
+@pytest.mark.asyncio
+async def test_reintentar_prueba_durante_drenaje_no_reenvia_post(fases, monkeypatch):
+    solicitudes = []
+    admitir = fases[0].admitir
+    monkeypatch.setattr(latencia_pbft, "SONDEO", 0.05)
+
+    def perder_respuesta(cuerpo):
+        admitir(cuerpo)
+        raise httpx.ReadTimeout("respuesta perdida en transporte simulado")
+
+    monkeypatch.setattr(fases[0], "admitir", perder_respuesta)
+    trama, lecturas = transporte_con_prueba_pendiente(fases, solicitudes)
+    informe = await measure(*(f.manifiesto for f in fases), votes=2, interval=0.5, drain=1,
+                            transport=trama)
+
+    assert not informe["completo"] and "con_analitica" not in informe
+    fase = informe["sin_analitica"]
+    assert fase["intentadas"] == fase["ambiguas"] == fase["omitidas"] == 1
+    assert fase["admitidas"] == fase["rechazadas"] == 0
+    assert fase["observadas"] == fase["certificadas"] == 1
+    assert fase["motivo"] == "No se pudo determinar si el POST fue admitido"
+    assert sum(r.method == "POST" for r in solicitudes) == 1
+    assert lecturas == {"base-0": 1, "base-1": 1, "base-2": 1, "base-3": 2}
+
+
+@pytest.mark.asyncio
+async def test_prueba_divergente_en_el_reintento_cierra_la_fase(fases, monkeypatch):
+    solicitudes = []
+    monkeypatch.setattr(latencia_pbft, "SONDEO", 0.05)
+    trama, lecturas = transporte_con_prueba_pendiente(
+        fases, solicitudes, reintento=lambda prueba: {**prueba, "block_hash": "0" * 64},
+    )
+    informe = await measure(*(f.manifiesto for f in fases), votes=1, drain=1, transport=trama)
+
+    assert not informe["completo"] and "con_analitica" not in informe
+    fase = informe["sin_analitica"]
+    assert fase["observadas"] == fase["certificadas"] == 0
+    assert fase["motivo"] == "Prueba Merkle inválida"
+    assert not any(r.url.path.endswith("/certificate") for r in solicitudes)
+    assert lecturas == {"base-0": 1, "base-1": 1, "base-2": 1, "base-3": 2}
 
 
 async def iniciar_fase_real(pila, tmp_path, nombre, servidores):
