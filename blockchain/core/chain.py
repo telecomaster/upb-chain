@@ -924,6 +924,25 @@ class Blockchain:
                 for tx in self.transactions_of(address, "recipient",
                                                TransactionType.CREDENTIAL_ISSUE.value)]
 
+    def recent_movements(self, address: str) -> List[dict]:
+        """Últimas diez TXs confirmadas con la cuenta como remitente o destinataria."""
+        with self._lock:
+            rows = []
+            for height, position in self.store.txs_of_address(address, latest=10):
+                tx = self.chain[height].transactions[position]
+                if tx["sender"] == tx["recipient"]:
+                    direction = "self"
+                elif tx["sender"] == address:
+                    direction = "outgoing"
+                else:
+                    direction = "incoming"
+                row = {"height": height, "tx_id": tx["tx_id"], "type": tx["type"], "direction": direction}
+                if tx["type"] in (TransactionType.TOKEN_TRANSFER, TransactionType.TOKEN_MINT, TransactionType.TOKEN_REDEEM):
+                    # El entero en texto conserva la precisión al mostrarlo en el navegador.
+                    row["amount"] = str(tx["payload"]["amount"])
+                rows.append(row)
+            return rows
+
     def get_stats(self) -> dict:
         with self._lock:
             tip = self.last_block

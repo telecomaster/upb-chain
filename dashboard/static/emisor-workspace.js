@@ -39,6 +39,21 @@ function statusOf(record) {
   return record.pending_revocation ? 'Revocación pendiente' : (statusLabels[record.status] || 'Estado desconocido');
 }
 
+function textoParaBuscar(valor) {
+  return String(valor).trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+export function filtrarFilas(filas, consulta, estado) {
+  const texto = textoParaBuscar(consulta);
+  let visibles = 0;
+  for (const fila of filas) {
+    const { title, id, state } = fila.dataset;
+    fila.hidden = (estado !== '' && state !== estado) || !(title.includes(texto) || id.includes(texto));
+    if (!fila.hidden) visibles++;
+  }
+  return visibles;
+}
+
 async function api(path, body, signal) {
   const response = await fetch(path, body === undefined ? { cache: 'no-store', signal } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
@@ -67,6 +82,8 @@ function initIssuer() {
   let privateRecord = null;
   let detailsButton = null;
   const rows = el('list');
+  const search = el('search');
+  const statusFilter = el('status-filter');
   const issue = el('issue');
   const error = el('error');
 
@@ -138,6 +155,8 @@ function initIssuer() {
     activeRequest?.abort();
     session = null;
     rows.replaceChildren();
+    search.value = '';
+    statusFilter.value = '';
     el('address').textContent = '';
     el('list-status').textContent = '';
     el('key').value = '';
@@ -151,12 +170,22 @@ function initIssuer() {
     el('key').focus();
   }
 
+  function filterList() {
+    const visible = filtrarFilas(rows.children, search.value, statusFilter.value);
+    const total = rows.children.length;
+    const noun = total === 1 ? 'credencial' : 'credenciales';
+    let message = `${total} ${noun}`;
+    if (search.value.trim() || statusFilter.value) message = `${visible} de ${total} ${noun}`;
+    if (!total) message = 'Este emisor aún no tiene credenciales.';
+    el('list-status').textContent = message;
+  }
+
   function showList(data) {
-    el('list-status').textContent = data.credentials.length
-      ? `${data.credentials.length} ${data.credentials.length === 1 ? 'credencial' : 'credenciales'}`
-      : 'Este emisor aún no tiene credenciales.';
     rows.replaceChildren(...data.credentials.slice().reverse().map(record => {
       const row = element('li', '', 'record-row');
+      row.dataset.title = textoParaBuscar(record.degree || 'Emisión sin confirmar');
+      row.dataset.id = record.credential_id.toLowerCase();
+      row.dataset.state = record.pending_revocation ? 'REVOKE_PENDING' : record.status;
       const identity = element('div', '');
       identity.append(element('strong', record.degree || 'Emisión sin confirmar'), element('small', record.credential_id));
       const status = element('span', statusOf(record), 'status');
@@ -172,6 +201,7 @@ function initIssuer() {
       row.append(identity, status, date, open);
       return row;
     }));
+    filterList();
   }
 
   async function loadList() {
@@ -266,6 +296,8 @@ function initIssuer() {
     });
   });
   el('lock').addEventListener('click', () => { if (!activeRequest) signOut(); });
+  search.addEventListener('input', filterList);
+  statusFilter.addEventListener('change', filterList);
   el('new').addEventListener('click', showCreate);
   el('nav-new').addEventListener('click', showCreate);
   el('nav-records').addEventListener('click', showRecords);
@@ -276,7 +308,7 @@ function initIssuer() {
   }));
   el('detail-close').addEventListener('click', () => {
     closeDetail();
-    (detailsButton?.isConnected ? detailsButton : el('records-heading')).focus();
+    (detailsButton?.isConnected && !detailsButton.closest('[hidden]') ? detailsButton : search).focus();
   });
   el('revoke').addEventListener('click', () => {
     el('revoke').hidden = true;

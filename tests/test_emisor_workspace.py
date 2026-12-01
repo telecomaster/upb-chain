@@ -28,6 +28,25 @@ console.log(JSON.stringify({ signed, record: prepared.record }));
 
 
 @necesita_node
+def test_busqueda_del_emisor_combina_texto_y_estado():
+    javascript = """
+import assert from 'node:assert/strict';
+import { filtrarFilas } from './dashboard/static/emisor-workspace.js';
+const filas = [
+  {dataset: {id: 'aa11', title: 'analisis', state: 'CONFIRMED'}},
+  {dataset: {id: 'bb22', title: 'analisis', state: 'REVOKE_PENDING'}},
+];
+assert.equal(filtrarFilas(filas, 'ANÁLISIS', 'REVOKE_PENDING'), 1);
+assert.deepEqual(filas.map(f => f.hidden), [true, false]);
+assert.equal(filtrarFilas(filas, '  AA1 ', ''), 1);
+assert.deepEqual(filas.map(f => f.hidden), [false, true]);
+assert.equal(filtrarFilas(filas, 'bb2', 'CONFIRMED'), 0);
+assert.equal(filtrarFilas(filas, '', ''), 2);
+"""
+    subprocess.run([NODE, "--input-type=module", "-e", javascript], cwd=RAIZ, check=True, timeout=30)
+
+
+@necesita_node
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_espacio_emisor_firma_emision_y_revocacion_sin_enviar_la_llave_ni_el_nombre(client):

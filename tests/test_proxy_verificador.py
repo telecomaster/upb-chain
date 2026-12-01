@@ -130,7 +130,7 @@ async def _probar_diploma(lan, publico, tmp_path, capsys):
     assert (await publico.post(ruta)).status_code == 405
     for excluida in ("/public" + ruta, ruta + "/history", ruta + "?vista=completa",
                       prefijo + "A" + cid[1:], prefijo + f"%{ord(cid[0]):02X}" + cid[1:],
-                      f"/credentials/{cid}/diploma", "/billetera"):
+                      f"/credentials/{cid}/diploma", "/billetera", "/accounts/estudiante/movements"):
         assert (await publico.get(excluida)).status_code == 404, excluida
 
     revocacion = await _revocar(lan, emisor, cid)

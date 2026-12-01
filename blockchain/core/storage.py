@@ -435,10 +435,11 @@ class ChainStore:
         return (rows[0][0], rows[0][1]) if rows else None
 
     def txs_of_address(self, address: str, role: str = "any",
-                       tx_type: Optional[str] = None) -> List[Tuple[int, int]]:
+                       tx_type: Optional[str] = None, *, latest: Optional[int] = None) -> List[Tuple[int, int]]:
         """``(altura, posición)`` de las TXs de ``address`` en orden de cadena.
 
         ``role``: "sender", "recipient" o "any" (cualquiera de los dos).
+        Con ``latest`` devuelve solo las últimas posiciones, de la más reciente a la más antigua.
         """
         if role == "sender":
             where, params = "sender = ?", [address]
@@ -451,8 +452,11 @@ class ChainStore:
         if tx_type is not None:
             where += " AND type = ?"
             params.append(tx_type)
-        rows = self._query(f"SELECT height, position FROM txs WHERE {where} "
-                           f"ORDER BY height, position", tuple(params))
+        orden = "height, position"
+        if latest is not None:
+            orden = "height DESC, position DESC LIMIT ?"
+            params.append(latest)
+        rows = self._query(f"SELECT height, position FROM txs WHERE {where} ORDER BY {orden}", tuple(params))
         return [(r[0], r[1]) for r in rows]
 
     def count_txs(self) -> int:

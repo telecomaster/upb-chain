@@ -1124,6 +1124,13 @@ async def get_account(address: str, node: NodeState = Depends(get_node)):
     return await asyncio.to_thread(node.blockchain.account_info, address)
 
 
+@router.get("/accounts/{address}/movements")
+async def account_movements(address: str, node: NodeState = Depends(get_node)):
+    """Últimas diez transacciones confirmadas de la cuenta, sin firmas ni contenido del payload."""
+    rows = await asyncio.to_thread(node.blockchain.recent_movements, address)
+    return JSONResponse({"movements": rows}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/mempool/prune", dependencies=[Depends(require_admin)])
 async def prune_mempool(request: PruneMempoolRequest, node: NodeState = Depends(get_node)):
     """Elimina del mempool las transacciones más viejas que max_age_seconds."""
