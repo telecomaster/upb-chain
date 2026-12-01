@@ -1406,12 +1406,17 @@ async def redeem_tokens(request: RedeemRequest, node: NodeState = Depends(get_no
 
 # ── Catálogo de canjes, premios automáticos y elecciones (P2-12) ──────────────
 
+def _listado_catalogo(chain: Blockchain) -> dict:
+    with chain._lock:
+        state = chain.contract_state("tokens")
+        height = chain.contracts.height
+    return {"items": list(state.catalog.values()), "symbol": TOKEN_SYMBOL, "height": height}
+
+
 @router.get("/catalog")
 async def list_catalog(node: NodeState = Depends(get_node)):
     """Ítems canjeables confirmados (precio, stock y dirección de canje)."""
-    state = node.blockchain.contract_state("tokens")
-    return {"items": list(state.catalog.values()), "symbol": TOKEN_SYMBOL,
-            "height": node.blockchain.contracts.height}
+    return await asyncio.to_thread(_listado_catalogo, node.blockchain)
 
 
 @router.post("/catalog", dependencies=[Depends(require_admin)])

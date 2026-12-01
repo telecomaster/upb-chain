@@ -363,6 +363,9 @@ Flujos de trabajo y orden de dependencias:
     pendientes usan una vista coherente de la cadena. La API sigue atendiendo salud mientras
     estas consultas esperan el candado de la cadena (#20).
 
+  - [x] **Catálogo de canjes.** La disponibilidad y la altura reflejan la misma vista confirmada.
+    El catálogo espera el candado fuera del ciclo de la API y la ruta de salud sigue disponible (#22).
+
 ## Ideas fuera de lo común
 
 1. **Laboratorio de ataques en vivo:** un nodo malicioso real intenta doble gasto, reorg del 51 % y
