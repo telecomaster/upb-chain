@@ -65,6 +65,8 @@ import math
 import os
 import sqlite3
 import time
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
+from io import TextIOWrapper
 from pathlib import Path
 from threading import Lock
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
@@ -315,9 +317,12 @@ class Blockchain:
 
     @staticmethod
     def _read_json(path: Path) -> list:
-        """Lee y decodifica el JSON de la cadena. Lanza OSError o ValueError."""
-        with open(path, encoding="utf-8-sig") as f:
-            return json.load(f)
+        """Lee JSON en UTF-8 o, si lleva marca de orden de bytes, UTF-16."""
+        with path.open("rb") as archivo:
+            marca = archivo.peek(2)[:2]
+            codificacion = "utf-16" if marca in (BOM_UTF16_LE, BOM_UTF16_BE) else "utf-8-sig"
+            with TextIOWrapper(archivo, encoding=codificacion) as texto:
+                return json.load(texto)
 
     def _install_chain(self, data: list, path: Path) -> dict:
         """Valida `data` (lista de bloques serializados) por COMPLETO y la adopta.
