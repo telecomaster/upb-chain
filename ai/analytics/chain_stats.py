@@ -11,6 +11,8 @@ from datetime import date, datetime
 from itertools import islice, pairwise
 from typing import Any, Dict, List, Optional, Tuple
 
+from blockchain.contracts.credential import CredentialState
+
 logger = logging.getLogger("upb_chain.ai.analytics")
 
 
@@ -46,10 +48,12 @@ class ChainReport:
 
 class ChainAnalytics:
     def analyze(self, chain: List[dict], issuers: Optional[Dict[str, str]] = None,
-                local_verifications: Optional[int] = None) -> ChainReport:
+                local_verifications: Optional[int] = None, *,
+                credentials: Optional[CredentialState] = None) -> ChainReport:
         """``issuers``: registro dirección -> código de institución (estado del contrato de
         credenciales); ``local_verifications``: consultas de verificación atendidas por ESTE
-        nodo desde que arrancó (contador local, no se guarda en la cadena)."""
+        nodo desde que arrancó (contador local, no se guarda en la cadena).
+        ``credentials``: estado confirmado de la misma rama, para contar las vigentes."""
         if not chain:
             return ChainReport()
 
@@ -59,7 +63,11 @@ class ChainAnalytics:
         report.total_transactions = sum(len(b.get("transactions", [])) for b in chain)
         report.avg_block_time_s = self._avg_block_time(chain)
         report.throughput_tps = self._compute_tps(chain)
+        if issuers is None and credentials is not None:
+            issuers = credentials.issuers()
         self._summarize_transactions(report, chain, issuers or {}, local_verifications)
+        if credentials is not None:
+            report.credential_stats["active"] = credentials.active_count(report.generated_at)
         report.daily_tx_counts = self._daily_counts(chain)
         report.network_health_score = self._health_score(report)
         report.recommendations = self._generate_recommendations(report)
