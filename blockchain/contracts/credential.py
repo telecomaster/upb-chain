@@ -213,6 +213,28 @@ class CredentialState:
                 ids.append(cid)
         return ids
 
+    def issuer_credential_entries(
+        self, issuer_address: str, pending: Iterable[dict],
+    ) -> Iterable[Tuple[str, Iterable[dict]]]:
+        """IDs del listado y movimientos pendientes pertinentes para cada resumen."""
+        ids = dict.fromkeys(self.issuer_credential_ids(issuer_address))
+        pending_by_id: Dict[str, List[dict]] = {}
+        for tx in pending:
+            tx_type = tx_type_of(tx)
+            if tx_type == TransactionType.CREDENTIAL_ISSUE.value:
+                cid = credential_id_of_tx(tx)
+                if cid is not None and tx.get("sender") == issuer_address:
+                    ids.setdefault(cid, None)
+            elif tx_type == TransactionType.CREDENTIAL_REVOKE.value:
+                cid = (tx.get("payload") or {}).get("credential_id")
+            else:
+                continue
+            if isinstance(cid, str):
+                pending_by_id.setdefault(cid, []).append(tx)
+
+        for cid in ids:
+            yield cid, pending_by_id.get(cid, ())
+
     def issuers(self) -> Dict[str, str]:
         """Copia del registro de emisores: dirección → código de institución."""
         return dict(self._issuer_registry)

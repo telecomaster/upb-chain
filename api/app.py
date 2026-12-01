@@ -1977,8 +1977,10 @@ async def block_certificate(index: int, node: NodeState = Depends(get_node)):
 async def get_issuer_credentials(address: str, node: NodeState = Depends(get_node)):
     """Credenciales de un emisor (confirmadas y pendientes), solo resumen público."""
     pending, state = node.blockchain.pending_dicts(), _credentials(node)
-    ids = state.issuer_credential_ids(address, pending=pending)
-    items = [state.credential_summary(i, node.blockchain.height, pending=pending) for i in ids]
+    items = [
+        state.credential_summary(cid, node.blockchain.height, pending=movements)
+        for cid, movements in state.issuer_credential_entries(address, pending)
+    ]
     return {"issuer_address": address, "count": len(items), "credentials": items}
 
 
