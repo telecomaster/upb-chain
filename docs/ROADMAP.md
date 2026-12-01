@@ -175,6 +175,8 @@ Flujos de trabajo y orden de dependencias:
     sobre la prueba Merkle pendiente aparece cuando la emisión espera un bloque.
   - [x] Si falla la consulta de anclaje en Bitcoin, el kiosco lo indica y conserva el resultado
     de la prueba Merkle realizada en el navegador.
+  - [x] La consulta pública JSON mantiene disponible la API mientras espera el candado de la
+    cadena. El veredicto y el aviso de revocación pendiente reflejan la misma vista.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
   - [x] El listado del emisor agrupa las emisiones y revocaciones pendientes por credencial

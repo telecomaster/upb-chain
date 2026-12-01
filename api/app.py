@@ -1877,17 +1877,29 @@ def _estado_publico(node: NodeState, credential_id: str) -> dict:
                                             pending=node.blockchain.pending_dicts())
 
 
-@router.get("/public/credentials/verify/{credential_id}")
-async def verify_credential_public(credential_id: str, node: NodeState = Depends(get_node)):
-    """Proyección de estado para el proxy de verificación externa."""
-    node.counters.inc("verificaciones_locales")
-    estado = _estado_publico(node, credential_id)
+def _proyeccion_verificacion_publica(node: NodeState, credential_id: str) -> dict:
+    """Proyecta el estado desde una vista coherente de la cadena y el mempool."""
+    cadena = node.blockchain
+    with cadena._lock:
+        credenciales = _credentials(node)
+        altura = cadena.height
+        pendientes = tuple(cadena.mempool)
+    estado = credenciales.credential_status(
+        credential_id, altura, pending=(tx.to_dict() for tx in pendientes),
+    )
     return {
         "status": estado["status"],
         "valid": estado["valid"],
         "pending_revocation": estado.get("pending_revocation", False),
         "tx_id": estado.get("tx_id"),
     }
+
+
+@router.get("/public/credentials/verify/{credential_id}")
+async def verify_credential_public(credential_id: str, node: NodeState = Depends(get_node)):
+    """Proyección de estado para el proxy de verificación externa."""
+    node.counters.inc("verificaciones_locales")
+    return await asyncio.to_thread(_proyeccion_verificacion_publica, node, credential_id)
 
 
 def _url_verificacion(node: NodeState, request: Request, credential_id: str) -> str:
