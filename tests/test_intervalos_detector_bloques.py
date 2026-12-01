@@ -86,17 +86,17 @@ async def test_detalle_del_bloque_comparte_reducciones_sin_registrar_lecturas(tm
                     "n_transactions": 1, "difficulty": bloque.header.difficulty, "timestamp": sello,
                 }
 
-                if altura == 1:
+                if altura <= 2:
                     assert (_regla_intervalo(informes[0])["valor"],
                             _regla_intervalo(informes[0])["referencia"]) == (0.0, 0.0)
-                if altura == 2:
+                if altura == 3:
                     assert _regla_intervalo(informes[0]) == {
-                        "caracteristica": "desvio_intervalo", "valor": 10.0, "referencia": 30.0,
+                        "caracteristica": "desvio_intervalo", "valor": 5.0, "referencia": 15.0,
                         "contribucion": 0.0, "regla": "|intervalo - media| > 3·desv",
                     }
     finally:
         cadena.close()
-    assert reducciones == [(0, 0)] * 2 + [(1, 1)] * 6
+    assert reducciones == [(0, 0)] * 4 + [(1, 1)] * 4
 
 
 @pytest.mark.parametrize(
