@@ -11,6 +11,7 @@ import json
 import logging
 import re
 from typing import Annotated, List, Literal
+from urllib.parse import urlsplit
 
 from jwt.algorithms import RSAAlgorithm
 from jwt.exceptions import InvalidKeyError
@@ -31,6 +32,26 @@ def _lista(valor):
     if isinstance(valor, str):
         return [p.strip() for p in valor.split(",") if p.strip()]
     return valor
+
+
+def base_calendario(url: str) -> str:
+    """Base HTTPS canónica. La ruta distingue calendarios que comparten un origen."""
+    error = "se requiere una URL HTTPS de calendario sin credenciales, consulta ni fragmento"
+    if (not url.isascii() or not url.isprintable() or " " in url
+            or any(c in url for c in "\\?#")):
+        raise ValueError(error)
+    partes = urlsplit(url)
+    if partes.scheme != "https" or not partes.hostname or partes.username is not None:
+        raise ValueError(error)
+    if any(tramo in (".", "..") for tramo in partes.path.split("/")):
+        raise ValueError(error)
+    host = partes.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    puerto = partes.port
+    if puerto is not None and puerto != 443:
+        host += f":{puerto}"
+    return f"https://{host}{partes.path.rstrip('/')}"
 
 
 class Settings(BaseSettings):
@@ -134,6 +155,13 @@ class Settings(BaseSettings):
     @classmethod
     def _separar_comas(cls, v):
         return _lista(v)
+
+    @field_validator("anchor_calendars")
+    @classmethod
+    def _calendarios_https(cls, valores: List[str]) -> List[str]:
+        for valor in valores:
+            base_calendario(valor)
+        return valores   # Se conserva la identidad de las filas de anclaje ya guardadas.
 
     @field_validator("node_port", "api_port")
     @classmethod

@@ -1,5 +1,10 @@
 """Tests de la idea 3: anclaje público con OpenTimestamps. NUNCA tocan la red:
 el transporte hacia los calendarios es un doble inyectado."""
+from email.message import Message
+from io import BytesIO
+from urllib.request import HTTPHandler, HTTPSHandler
+from urllib.response import addinfourl
+
 import httpx
 import pytest
 
@@ -10,7 +15,7 @@ from config import build_settings
 from tests.helpers import make_app, mine_and_add
 import hashlib
 from blockchain.anchoring import (
-    MAX_INTENTOS, TAG_BITCOIN, actualizar_pendientes, pendientes)
+    MAX_INTENTOS, TAG_BITCOIN, TAG_PENDING, actualizar_pendientes, pendientes)
 from tests.test_storage import _dos_ramas, _nuevo
 
 CAL_A, CAL_B = "https://cal-a.test", "https://cal-b.test"
@@ -153,25 +158,78 @@ def test_reorg_marca_huerfanos_los_anclajes(tmp_path):
     assert [x["block_index"] for x in svc.listado()] == [4]
 
 
-def test_transporte_http_usa_post_a_digest(monkeypatch):
-    """Sin red: se sustituye urlopen para ver la petición que se armaría."""
-    vistos = {}
+@pytest.fixture
+def calendario_simulado(monkeypatch):
+    """Registra peticiones HTTPS sin abrir sockets, incluido el seguimiento real de Location."""
+    respuestas, peticiones = [], []
+    monkeypatch.setenv("no_proxy", "*")
 
-    class Resp:
-        def read(self, n): return RESP_A
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
+    def abrir(handler, req):
+        peticiones.append((req.full_url, req.get_method(), req.data, req.get_header("Accept")))
+        codigo, destino, cuerpo = respuestas.pop(0)
+        headers = Message()
+        if destino:
+            headers["Location"] = destino
+        resp = addinfourl(BytesIO(cuerpo), headers, req.full_url, codigo)
+        resp.msg = "Respuesta simulada"
+        return resp
 
-    def falso(req, timeout):
-        vistos.update(url=req.full_url, metodo=req.get_method(), cuerpo=req.data,
-                      accept=req.get_header("Accept"), timeout=timeout)
-        return Resp()
+    monkeypatch.setattr(HTTPHandler, "http_open", abrir)
+    monkeypatch.setattr(HTTPSHandler, "https_open", abrir)
+    return respuestas, peticiones
 
-    monkeypatch.setattr("urllib.request.urlopen", falso)
-    assert transporte_http("https://x.test/", b"\x01" * 32) == RESP_A
-    assert vistos == {"url": "https://x.test/digest", "metodo": "POST",
-                      "cuerpo": b"\x01" * 32, "accept": "application/vnd.opentimestamps.v1",
-                      "timeout": 10.0}
+
+@pytest.mark.parametrize("metodo", ["POST", "GET"])
+@pytest.mark.parametrize("permitido", [True, False], ids=["otra-base-autorizada", "otra-ruta"])
+def test_redireccion_conserva_operacion_y_bases_configuradas(calendario_simulado, monkeypatch,
+                                                            metodo, permitido):
+    from blockchain.anchoring import fetch_http
+
+    base = "https://calendario.test"
+    monkeypatch.setenv("ANCHOR_CALENDARS", f"{base}/uno/,{base}/dos")
+    digest = b"\x01" * 32
+    ruta = "/digest" if metodo == "POST" else "/timestamp/" + digest.hex()
+    destino = ("/dos" if permitido else "/tres") + ruta
+    respuestas, peticiones = calendario_simulado
+    respuestas.extend([(307, destino, b""), (200, None, RESP_A)])
+
+    def consultar():
+        if metodo == "POST":
+            return transporte_http(base + "/uno", digest)
+        return fetch_http(base + "/uno", digest.hex())
+
+    urls = [base + "/uno" + ruta]
+    if permitido:
+        assert consultar() == RESP_A
+        urls.append(base + destino)
+    else:
+        with pytest.raises(ValueError, match="redirección"):
+            consultar()
+    datos = digest if metodo == "POST" else None
+    assert peticiones == [(url, metodo, datos, "application/vnd.opentimestamps.v1") for url in urls]
+
+
+def test_redireccion_absoluta_usa_origen_https_equivalente(calendario_simulado, monkeypatch):
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
+    respuestas, peticiones = calendario_simulado
+    respuestas.extend([(308, "https://CAL-A.TEST:443/digest", b""), (200, None, RESP_A)])
+    digest = b"a" * 32
+    assert transporte_http(CAL_A, digest) == RESP_A
+    assert [(url, metodo, datos) for url, metodo, datos, _ in peticiones] == [
+        (CAL_A + "/digest", "POST", digest), (CAL_A + "/digest", "POST", digest),
+    ]
+
+
+@pytest.mark.parametrize("codigo,destino", [
+    (307, CAL_B + "/digest"), (307, "http://cal-a.test/digest"), (302, CAL_A + "/digest"),
+])
+def test_redireccion_denegada_no_se_envia(calendario_simulado, monkeypatch, codigo, destino):
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
+    respuestas, peticiones = calendario_simulado
+    respuestas.extend([(codigo, destino, b""), (200, None, RESP_A)])
+    with pytest.raises(ValueError, match="redirección"):
+        transporte_http(CAL_A, b"a" * 32)
+    assert [r[0] for r in peticiones] == [CAL_A + "/digest"]
 
 
 @pytest.mark.asyncio
@@ -238,12 +296,12 @@ def test_no_ancla_historia_al_sincronizar(tmp_path):
     assert [d for _, d in fake.llamadas] == [bytes.fromhex("cc" * 32)]
 
 
-def _bloque_pendiente(tmp_path, ts_bytes):
+def _bloque_pendiente(tmp_path, ts_bytes, calendario=CAL_A):
     bc = _nuevo(tmp_path / "a")
     for _ in range(2):
         assert mine_and_add(bc)[0]
     h = bc.chain[2].hash
-    bc.store.put_anchor(2, h, CAL_A, 1000.0, ts_bytes, "pending", 1)
+    bc.store.put_anchor(2, h, calendario, 1000.0, ts_bytes, "pending", 1)
     return bc, h
 
 
@@ -256,7 +314,8 @@ def test_pendientes_calcula_el_commitment_de_la_cadena_de_ops():
     assert uri == URI.decode() and ts[ini:fin] == RESP_A and fin == len(ts)
 
 
-def test_actualizar_pendientes_marca_upgraded_con_atestacion_bitcoin(tmp_path, capsys):
+def test_actualizar_pendientes_marca_upgraded_con_atestacion_bitcoin(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
     from scripts.actualizar_anclajes import main
 
     bc, h = _bloque_pendiente(tmp_path, RESP_A)
@@ -283,7 +342,70 @@ def test_actualizar_pendientes_marca_upgraded_con_atestacion_bitcoin(tmp_path, c
     assert actualizar_pendientes(bc.store, fetch) == 0  # idempotente
 
 
-def test_actualizar_sin_atestacion_bitcoin_sigue_pendiente(tmp_path):
+@pytest.mark.parametrize("base_fila,uri", [
+    (CAL_A, CAL_B), (CAL_B, CAL_A), (CAL_A, CAL_A + "/otra-base"),
+])
+def test_cli_omite_destinos_fuera_de_configuracion(tmp_path, monkeypatch, base_fila, uri):
+    from scripts.actualizar_anclajes import main
+
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
+    base = uri.encode()
+    recibo = b"\x00" + TAG_PENDING + bytes([len(base) + 1, len(base)]) + base
+    bc, h = _bloque_pendiente(tmp_path, recibo, base_fila)
+    antes = bc.store.anchors()
+    llamadas = []
+
+    def consultar(base, compromiso):
+        llamadas.append((base, compromiso))
+        return RESP_A
+
+    try:
+        assert main(["--data-dir", str(bc.data_dir)], fetch=consultar) == 0
+        assert llamadas == []
+        assert bc.store.anchors() == antes
+        svc = _servicio(bc.store, consultar, cals=(CAL_A,))
+        assert svc.ots_de_bloque(2, h) == construir_ots(bytes.fromhex(h), [recibo])
+    finally:
+        bc.close()
+
+
+def test_servicio_y_cli_comparten_politica_de_destinos(tmp_path, calendario_simulado, monkeypatch):
+    from scripts.actualizar_anclajes import main
+
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_B)
+    bc = _nuevo(tmp_path / "a")
+    for _ in range(2):
+        assert mine_and_add(bc)[0]
+    h = bc.chain[2].hash
+    servicio = AnchorService(bc.store, 2, [CAL_A], background=False)
+    respuestas, peticiones = calendario_simulado
+    respuestas.extend([(200, None, RESP_A), (307, CAL_B + "/timestamp/" + h, b"")])
+    try:
+        servicio.on_block(2, h)
+        antes = bc.store.anchors()
+        assert antes[0]["status"] == "pending"
+        monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
+        assert main(["--data-dir", str(bc.data_dir)]) == 0
+        assert [(url, metodo) for url, metodo, _, _ in peticiones] == [
+            (CAL_A + "/digest", "POST"), (CAL_A + "/timestamp/" + h, "GET"),
+        ]
+        assert bc.store.anchors() == antes
+        assert servicio.ots_de_bloque(2, h) == construir_ots(bytes.fromhex(h), [RESP_A])
+    finally:
+        servicio.close()
+        bc.close()
+
+
+def test_configuracion_solo_admite_bases_https():
+    from config import ConfigError
+
+    with pytest.raises(ConfigError, match="ANCHOR_CALENDARS"):
+        build_settings(False, anchor_calendars=["http://calendario.test/uno"])
+    assert build_settings(False, anchor_calendars=[]).anchor_calendars == []
+
+
+def test_actualizar_sin_atestacion_bitcoin_sigue_pendiente(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
     bc, _ = _bloque_pendiente(tmp_path, RESP_A)
     assert actualizar_pendientes(bc.store, lambda u, c: RESP_B) == 0
     assert bc.store.anchors()[0]["status"] == "pending"

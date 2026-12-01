@@ -9,11 +9,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from blockchain.anchoring import actualizar_pendientes, fetch_http  # noqa: E402
+from blockchain.anchoring import actualizar_pendientes  # noqa: E402
 from blockchain.core.storage import ChainStore  # noqa: E402
 
 
-def main(argv=None, fetch=fetch_http) -> int:
+def main(argv=None, fetch=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data-dir", default="data/chain")
     args = ap.parse_args(argv)

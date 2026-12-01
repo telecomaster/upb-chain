@@ -24,7 +24,11 @@ import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Callable, List, Optional, Sequence
+from urllib.parse import urlsplit
+
+from config import base_calendario, load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -63,18 +67,57 @@ def construir_ots(digest: bytes, timestamps: Sequence[bytes]) -> bytes:
     return MAGIC + bytes([VERSION, OP_SHA256]) + digest + cuerpo
 
 
-def transporte_http(calendar: str, digest: bytes, timeout: float = 10.0) -> bytes:
-    """POST ``<calendario>/digest`` con el digest crudo; devuelve el timestamp serializado."""
-    req = urllib.request.Request(
-        calendar.rstrip("/") + "/digest", data=digest, method="POST",
-        headers={"Accept": "application/vnd.opentimestamps.v1",
-                 "User-Agent": "upb-chain-anchor",
-                 "Content-Type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310 (URL configurada)
-        cuerpo = r.read(MAX_RESPUESTA + 1)
+class _RedireccionCalendario(urllib.request.HTTPRedirectHandler):
+    """Solo sigue la misma operación OTS en una de las bases autorizadas."""
+
+    def __init__(self, bases: set[str], ruta: str) -> None:
+        self.destinos = {base + ruta for base in bases}
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Canoniza el origen, pero conserva la ruta de la operación byte por byte.
+        partes = urlsplit(newurl)
+        if partes.scheme != "https" or "?" in newurl or "#" in newurl:
+            raise ValueError("redirección fuera de los calendarios autorizados")
+        origen = base_calendario(f"{partes.scheme}://{partes.netloc}")
+        destino = origen + partes.path
+        if destino not in self.destinos:
+            raise ValueError("redirección fuera de los calendarios autorizados")
+        if req.get_method() == "POST" and code not in (307, 308):
+            raise ValueError("la redirección debe conservar el envío del digest")
+        return urllib.request.Request(destino, data=req.data, headers=req.headers,
+                                      method=req.get_method())
+
+
+def _bases_autorizadas(calendars: Optional[Sequence[str]]) -> set[str]:
+    if calendars is None:
+        calendars = load_settings().anchor_calendars
+    return {base_calendario(cal) for cal in calendars}
+
+
+def _peticion_calendario(calendar: str, ruta: str, calendars: Optional[Sequence[str]],
+                        timeout: float, data: Optional[bytes] = None) -> bytes:
+    base = base_calendario(calendar)
+    bases = _bases_autorizadas(calendars)
+    if base not in bases:
+        raise ValueError("calendario no autorizado")
+    headers = {"Accept": "application/vnd.opentimestamps.v1", "User-Agent": "upb-chain-anchor"}
+    if data is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(base + ruta, data=data, headers=headers)
+    opener = urllib.request.build_opener(_RedireccionCalendario(bases, ruta))
+    with opener.open(req, timeout=timeout) as respuesta:
+        if data is None:
+            return respuesta.read(MAX_RESPUESTA)
+        cuerpo = respuesta.read(MAX_RESPUESTA + 1)
     if not cuerpo or len(cuerpo) > MAX_RESPUESTA:
         raise ValueError("respuesta del calendario vacía o demasiado grande")
     return cuerpo
+
+
+def transporte_http(calendar: str, digest: bytes, timeout: float = 10.0, *,
+                    calendars: Optional[Sequence[str]] = None) -> bytes:
+    """POST del digest crudo a una base HTTPS configurada."""
+    return _peticion_calendario(calendar, "/digest", calendars, timeout, data=digest)
 
 
 def responsable_pbft(ids: Sequence[str], mi_id: str, interval: int) -> Callable[[int], bool]:
@@ -94,14 +137,15 @@ class AnchorService:
     """Decide cuándo anclar, envía a los calendarios y guarda el resultado en ``anchors``."""
 
     def __init__(self, store, interval: int, calendars: Sequence[str],
-                 transport: Transport = transporte_http, background: bool = True,
+                 transport: Optional[Transport] = None, background: bool = True,
                  tip: Callable[[], int] = lambda: 0,
                  clock: Callable[[], float] = time.time,
                  responsable: Callable[[int], bool] = lambda index: True) -> None:
         self.store = store
         self.interval = interval
         self.calendars = list(calendars)
-        self.transport = transport
+        self.transport = (transport if transport is not None else
+                          partial(transporte_http, calendars=self.calendars))
         self.clock = clock
         self.tip = tip   # altura actual de la cadena
         # ¿le toca a este nodo anclar el bloque ``index``? (ver ``responsable_pbft``)
@@ -271,26 +315,35 @@ def pendientes(ts: bytes, msg: bytes) -> List[tuple]:
     return out
 
 
-def actualizar_pendientes(store, fetch: Callable[[str, str], bytes]) -> int:
+def actualizar_pendientes(store, fetch: Optional[Callable[[str, str], bytes]] = None, *,
+                         calendars: Optional[Sequence[str]] = None) -> int:
     """Para cada anclaje ``pending``, pide a su calendario ``GET <uri>/timestamp/<commitment hex>``
     (``fetch(uri, commitment_hex)``), sustituye la atestación pendiente por la respuesta y marca
     ``upgraded`` si trae la atestación de Bitcoin. Un calendario que aún no la tiene (404, red)
     se omite. Devuelve cuántas filas pasaron a ``upgraded``."""
+    bases = _bases_autorizadas(calendars)
+    if fetch is None:
+        fetch = partial(fetch_http, calendars=tuple(bases))
     mejoradas = 0
     for f in store.anchors():
         if f["status"] != "pending" or not f["ots_bytes"]:
             continue
         ots, bitcoin = f["ots_bytes"], False
         try:
+            if base_calendario(f["calendar"]) not in bases:
+                continue
             lista = pendientes(ots, digest_de_bloque(f["block_hash"]))
         except (ValueError, IndexError) as e:
             logger.warning(f"Anclaje: timestamp ilegible del bloque {f['block_index']}: {e}")
             continue
         for inicio, fin, commitment, uri in reversed(lista):
             try:
-                resp = fetch(uri, commitment.hex())
+                base = base_calendario(uri)
+                if base not in bases:
+                    continue
+                resp = fetch(base, commitment.hex())
             except Exception as e:
-                logger.info(f"Anclaje: {uri} aún no tiene la prueba ({e})")
+                logger.info("Anclaje: prueba pendiente no disponible (%s)", type(e).__name__)
                 continue
             if TAG_BITCOIN in resp:
                 ots = ots[:inicio] + resp + ots[fin:]
@@ -302,9 +355,9 @@ def actualizar_pendientes(store, fetch: Callable[[str, str], bytes]) -> int:
     return mejoradas
 
 
-def fetch_http(uri: str, commitment_hex: str, timeout: float = 10.0) -> bytes:
-    req = urllib.request.Request(
-        uri.rstrip("/") + "/timestamp/" + commitment_hex,
-        headers={"Accept": "application/vnd.opentimestamps.v1", "User-Agent": "upb-chain-anchor"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310
-        return r.read(MAX_RESPUESTA)
+def fetch_http(uri: str, commitment_hex: str, timeout: float = 10.0, *,
+               calendars: Optional[Sequence[str]] = None) -> bytes:
+    """Consulta el compromiso de la atestación en uno de los calendarios vigentes."""
+    if not commitment_hex or any(c not in "0123456789abcdef" for c in commitment_hex):
+        raise ValueError("compromiso OTS no hexadecimal")
+    return _peticion_calendario(uri, "/timestamp/" + commitment_hex, calendars, timeout)
