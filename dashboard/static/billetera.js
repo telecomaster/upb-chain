@@ -190,6 +190,12 @@ function actualizarCampos() {
   for (const [id, v] of Object.entries(visible)) $(id).classList.toggle('oculto', !v);
 }
 
+function exigirCifradoLocal() {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Web Crypto no está disponible para cifrar o abrir la billetera. Usa HTTPS de confianza o localhost en el equipo que ejecuta el nodo.');
+  }
+}
+
 function claveIngresada() {
   const c = $('clave').value;
   if (c.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
@@ -201,10 +207,12 @@ async function protegido(fn) {
 }
 
 $('btn-crear').onclick = () => protegido(async () => {
+  exigirCifradoLocal();
   const c = claveIngresada();
   await instalarBilletera(randomPrivateKey(), c, true);
 });
 $('btn-abrir').onclick = () => protegido(async () => {
+  exigirCifradoLocal();
   const inicio = borrados;
   const c = claveIngresada();
   const t = leer();
@@ -242,6 +250,7 @@ $('btn-borrar').onclick = () => {
   estado('Sesión cerrada. No se pudo confirmar el borrado de la copia guardada en este navegador.', true);
 };
 $('btn-importar').onclick = () => protegido(async () => {
+  exigirCifradoLocal();
   const c = claveIngresada();
   await instalarBilletera(normalizePrivateKey($('llave-import').value), c, false);
 });

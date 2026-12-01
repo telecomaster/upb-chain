@@ -13,12 +13,13 @@ function elemento(id) {
 globalThis.document = { getElementById: elemento };
 globalThis.location = { search: '' };
 globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
-let aceptar = false, preguntas = 0, fallo = '';
+let aceptar = false, preguntas = 0, escrituras = 0, fallo = '';
 globalThis.confirm = () => { preguntas++; return aceptar; };
 const datos = new Map();
 globalThis.localStorage = {
   getItem: k => datos.get(k) ?? null,
   setItem(k, v) {
+    escrituras++;
     if (fallo === 'cuota') throw new Error('Sin espacio');
     if (fallo !== 'sin escritura') datos.set(k, v);
   },
@@ -61,6 +62,51 @@ await click('btn-abrir');
 assert.equal(elemento('direccion').textContent, nuevaCuenta);
 await click('btn-exportar');
 assert.equal(elemento('llave-export').textContent === importada, true);
+
+// HTTP conserva el generador aleatorio de Web Crypto, pero carece de SubtleCrypto.
+const copiaCifrada = datos.get('upb_wallet_v1');
+assert.equal(JSON.parse(copiaCifrada).v, 1);
+const confirmacionesAntes = preguntas;
+const escriturasAntes = escrituras;
+const cryptoAnterior = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+const ubicacionAnterior = globalThis.location;
+const avisos = [];
+try {
+  globalThis.location = new URL('http://campus.invalid/billetera');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true, value: { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) },
+  });
+  elemento('llave-import').value = '2'.repeat(64);
+  for (const control of ['btn-abrir', 'btn-crear', 'btn-importar']) {
+    elemento('estado').textContent = '';
+    await click(control);
+    avisos.push(elemento('estado').textContent);
+    assert.equal(datos.get('upb_wallet_v1'), copiaCifrada, control);
+    assert.equal(elemento('direccion').textContent, nuevaCuenta, control);
+  }
+} finally {
+  Object.defineProperty(globalThis, 'crypto', cryptoAnterior);
+  globalThis.location = ubicacionAnterior;
+}
+assert.ok(avisos.every(aviso => /Web Crypto/i.test(aviso) && /HTTPS/i.test(aviso)), avisos.join('\n'));
+assert.equal(new Set(avisos).size, 1);
+assert.equal(preguntas, confirmacionesAntes);
+assert.equal(escrituras, escriturasAntes);
+elemento('direccion').textContent = '';
+elemento('llave-export').textContent = '';
+await import('../../dashboard/static/billetera.js?reapertura');
+elemento('clave').value = 'contraseña equivocada';
+await click('btn-abrir');
+assert.match(elemento('estado').textContent, /contraseña incorrecta o datos dañados/i);
+assert.equal(elemento('direccion').textContent, '');
+elemento('clave').value = 'contraseña de prueba';
+await click('btn-abrir');
+assert.match(elemento('estado').textContent, /billetera abierta/i);
+assert.equal(datos.get('upb_wallet_v1'), copiaCifrada);
+assert.equal(elemento('direccion').textContent, nuevaCuenta);
+await click('btn-exportar');
+assert.equal(elemento('llave-export').textContent, importada);
+
 aceptar = false;
 await click('btn-borrar');
 assert.ok(datos.has('upb_wallet_v1'));
