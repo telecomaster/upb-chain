@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from blockchain.contracts.tokens import semester_of
+from blockchain.core.block import GENESIS_HASH
 from blockchain.core.chain import Blockchain
 from blockchain.core.storage import ChainStore, StorageError
 from blockchain.core.transaction import (Transaction, TransactionType,
@@ -91,6 +92,87 @@ def test_esquema_futuro_se_rechaza_sin_modificar_la_base(tmp_path, version):
     assert fallo.value is not None
     assert copia.read_bytes() == original
     assert list(tmp_path.iterdir()) == [copia]
+
+
+@pytest.mark.parametrize("esquema", [
+    """
+    CREATE TABLE catalogo(titulo TEXT);
+    INSERT INTO catalogo VALUES ('ejemplo');
+    """,
+    """
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO meta VALUES ('schema_version', '1');
+    CREATE TABLE blocks(codigo TEXT);
+    CREATE TABLE txs(referencia TEXT);
+    CREATE TABLE snapshots(titulo TEXT);
+    """,
+], ids=["catalogo", "tablas_homonimas"])
+def test_restaurar_una_base_ajena_la_conserva_sin_crear_otra_cadena(tmp_path, esquema):
+    base = tmp_path / "chain.db"
+    with closing(sqlite3.connect(base)) as db:
+        db.executescript(esquema)
+    original = base.read_bytes()
+    with pytest.raises(StorageError):
+        with closing(_nuevo(tmp_path, revalidate_on_start="full")):
+            pass
+    copia = base.rename(tmp_path / "copia.db")
+    assert copia.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [copia]
+
+
+@pytest.mark.parametrize("del_nodo", [False, True], ids=["ajena", "del_nodo"])
+def test_arranque_con_diario_pendiente_tras_corte(tmp_path, del_nodo):
+    base = tmp_path / "chain.db"
+    diario = tmp_path / "chain.db-journal"
+    if del_nodo:
+        with closing(_nuevo(tmp_path)) as cadena:
+            assert mine_and_add(cadena, [_tx(Wallet.generate())])[0]
+            punta = cadena.last_block.hash
+    with closing(sqlite3.connect(base)) as db:
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("CREATE TABLE catalogo(dato TEXT)")
+        db.executemany("INSERT INTO catalogo VALUES (?)", [("a" * 1000,)] * 200)
+        db.commit()
+    confirmada = base.read_bytes()
+    # La caché pequeña fuerza la escritura de páginas antes del COMMIT.
+    codigo = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA cache_size=3")
+db.execute("UPDATE catalogo SET dato=replace(dato, 'a', 'b')")
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", codigo, str(base)], check=True, timeout=30)
+    interrumpida = base.read_bytes()
+    journal = diario.read_bytes()
+    assert interrumpida != confirmada
+    assert journal
+
+    if del_nodo:
+        with closing(_nuevo(tmp_path)) as cadena:
+            assert cadena.height == 1
+            assert cadena.last_block.hash == punta
+            assert not diario.exists()
+    else:
+        with pytest.raises(StorageError):
+            with closing(_nuevo(tmp_path)):
+                pass
+        assert set(tmp_path.iterdir()) == {base, diario}
+        assert base.read_bytes() == interrumpida
+        assert diario.read_bytes() == journal
+
+    # El operador todavía puede recuperar los registros confirmados con SQLite.
+    with closing(sqlite3.connect(base)) as db:
+        filas = db.execute("SELECT count(*) FROM catalogo WHERE dato=?", ("a" * 1000,))
+        assert filas.fetchone() == (200,)
+
+
+def test_arranque_admite_una_base_sqlite_vacia(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "chain.db")) as db:
+        db.execute("VACUUM")
+    with closing(_nuevo(tmp_path)) as cadena:
+        assert cadena.height == 0
+        assert cadena.last_block.hash == GENESIS_HASH
 
 
 def test_esquema_actual_permite_abrir_durante_una_escritura(tmp_path):
