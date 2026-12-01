@@ -69,6 +69,7 @@ from blockchain.consensus.pbft import PBFTConfigError, PBFTReplica, PBFTTranspor
 from blockchain.core.block import Block, GENESIS_HASH
 from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID
 from blockchain.contracts.credential import CredentialState, CredentialStatus, credential_id_of_tx
+from blockchain.contracts.voting import VotingState
 from api.openbadge_issuer import build_openbadge_issuer_router
 from blockchain.contracts.openbadge_svg import ruta_svg
 from blockchain.contracts import vc_export
@@ -1459,7 +1460,7 @@ def _estado_eleccion(config: dict, height: int) -> str:
     return "open" if height + 1 >= config["start_height"] else "pending"
 
 
-def _resumen_eleccion(node: NodeState, eid: str, config: dict, state, height: int) -> dict:
+def _resumen_eleccion(eid: str, config: dict, state: VotingState, height: int) -> dict:
     estado = _estado_eleccion(config, height)
     votos = state.elections.get(eid, {})
     out = {**{k: v for k, v in config.items() if k != "snapshot"},
@@ -1470,13 +1471,42 @@ def _resumen_eleccion(node: NodeState, eid: str, config: dict, state, height: in
     return out
 
 
+def _listado_elecciones(chain: Blockchain) -> dict:
+    with chain._lock:
+        state = chain.contract_state("voting")
+        height = chain.contracts.height
+    return {"height": height, "elections": [
+        _resumen_eleccion(eid, c, state, height) for eid, c in state.configs.items()]}
+
+
 @router.get("/elections")
 async def list_elections(node: NodeState = Depends(get_node)):
     """Elecciones configuradas con estado (pending/open/closed), recuento y participación."""
-    state = node.blockchain.contract_state("voting")
-    height = node.blockchain.contracts.height
-    return {"height": height, "elections": [
-        _resumen_eleccion(node, eid, c, state, height) for eid, c in state.configs.items()]}
+    return await asyncio.to_thread(_listado_elecciones, node.blockchain)
+
+
+def _resultado_eleccion(chain: Blockchain, election_id: str) -> dict:
+    with chain._lock:
+        state = chain.contract_state("voting")
+        config = state.configs.get(election_id)
+        if config is None:
+            raise HTTPException(404, "Elección no encontrada")
+        height = chain.contracts.height
+        close_height = config["end_height"]
+        # El hash de cierre debe corresponder a la misma rama que el recuento.
+        close_hash = chain.chain[close_height].hash if height >= close_height else None
+    out = _resumen_eleccion(election_id, config, state, height)
+    if close_hash is None:
+        out["tally"] = None        # parcial: no se publica como resultado hasta el cierre
+        out["certification"] = None
+        return out
+    resultado = {"election_id": election_id, "tally": out["tally"],
+                 "voters": out["total_votes"],
+                 "close_height": close_height, "close_block_hash": close_hash}
+    digest = hashlib.sha256(json.dumps(resultado, sort_keys=True,
+                                       separators=(",", ":")).encode("utf-8")).hexdigest()
+    out["certification"] = {**resultado, "digest": digest}
+    return out
 
 
 @router.get("/elections/{election_id}")
@@ -1487,24 +1517,7 @@ async def get_election_results(election_id: str, node: NodeState = Depends(get_n
     certificación liga el recuento al hash de ese bloque de cierre: cualquiera puede
     recalcular el digest con los votos de la cadena. Los votos son PÚBLICOS en la cadena.
     """
-    state = node.blockchain.contract_state("voting")
-    config = state.configs.get(election_id)
-    if config is None:
-        raise HTTPException(404, "Elección no encontrada")
-    height = node.blockchain.contracts.height
-    out = _resumen_eleccion(node, election_id, config, state, height)
-    if not out["final"]:
-        out["tally"] = None        # parcial: no se publica como resultado hasta el cierre
-        out["certification"] = None
-        return out
-    cierre = node.blockchain.chain[config["end_height"]]
-    resultado = {"election_id": election_id, "tally": state.tally(election_id),
-                 "voters": len(state.elections.get(election_id, {})),
-                 "close_height": config["end_height"], "close_block_hash": cierre.hash}
-    digest = hashlib.sha256(json.dumps(resultado, sort_keys=True,
-                                       separators=(",", ":")).encode("utf-8")).hexdigest()
-    out["certification"] = {**resultado, "digest": digest}
-    return out
+    return await asyncio.to_thread(_resultado_eleccion, node.blockchain, election_id)
 
 
 @router.post("/elections")
@@ -2160,19 +2173,14 @@ async def list_contracts(node: NodeState = Depends(get_node)):
     }
 
 
-@router.get("/contracts/voting/{election_id}")
-async def get_election(election_id: str, node: NodeState = Depends(get_node)):
-    """Recuento de una elección del contrato de votación (votos confirmados).
-
-    Para votar: ``POST /transactions`` con ``type=VOTE`` y payload
-    ``{"election_id": ..., "choice": ...}``; un segundo voto de la misma
-    dirección en la misma elección responde 400.
-    """
-    state = node.blockchain.contract_state("voting")
+def _recuento_votacion(chain: Blockchain, election_id: str) -> dict:
+    with chain._lock:
+        state = chain.contract_state("voting")
+        height = chain.contracts.height
+        pendientes = tuple(chain.mempool)
     votes = state.elections.get(election_id, {})
-    pending = sum(1 for tx in node.blockchain.pending_dicts()
-                  if tx.get("type") == TransactionType.VOTE.value
-                  and (tx.get("payload") or {}).get("election_id") == election_id)
+    pending = sum(1 for tx in pendientes
+                  if tx.type == TransactionType.VOTE and tx.payload.get("election_id") == election_id)
     if not votes and not pending and election_id not in state.configs:
         raise HTTPException(404, "Elección sin votos")
     config = state.configs.get(election_id)
@@ -2185,8 +2193,19 @@ async def get_election(election_id: str, node: NodeState = Depends(get_node)):
         "weights": state.weights.get(election_id, {}),
         "voters": list(votes),
         "pending_votes": pending,
-        "height": node.blockchain.contracts.height,
+        "height": height,
     }
+
+
+@router.get("/contracts/voting/{election_id}")
+async def get_election(election_id: str, node: NodeState = Depends(get_node)):
+    """Recuento de una elección del contrato de votación (votos confirmados).
+
+    Para votar: ``POST /transactions`` con ``type=VOTE`` y payload
+    ``{"election_id": ..., "choice": ...}``; un segundo voto de la misma
+    dirección en la misma elección responde 400.
+    """
+    return await asyncio.to_thread(_recuento_votacion, node.blockchain, election_id)
 
 
 # ── Endpoints: contratos de estudiantes sobre la VM de pila (P2-11) ──────────

@@ -359,6 +359,9 @@ Flujos de trabajo y orden de dependencias:
   laboratorios de Solidity/Sepolia, llamadas entre contratos y deploy/call desde la billetera web.
 - [x] **P2-12** Canjes (entradas, impresiones, turnos de laboratorio), premios automáticos por contrato
   y votación ponderada. Hecho: `CATALOG_ITEM` + `TOKEN_REDEEM` con `item_id` (precio, stock, recibo), `AWARD_RULE` (premio automático al emitir credencial; sin presupuesto se omite el premio sin invalidar el bloque), `ELECTION_CREATE` (ventana por altura; pesos `one_per_address`, `by_badge`, saldo con foto y tope). Ver `docs/contratos.md`. Orden de contratos sin cambios.
+  - [x] **Consultas de elecciones.** El listado, el resultado certificado y el recuento con votos
+    pendientes usan una vista coherente de la cadena. La API sigue atendiendo salud mientras
+    estas consultas esperan el candado de la cadena (#20).
 
 ## Ideas fuera de lo común
 
