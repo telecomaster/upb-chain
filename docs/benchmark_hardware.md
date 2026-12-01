@@ -26,6 +26,42 @@ observado en la segunda fase no permite atribuir una mejora a la analítica ni e
 capacidad máxima de la red. Los servicios académicos respondieron en las comprobaciones
 realizadas antes, durante y después del ensayo.
 
+## Carrera de consensos en loopback sobre Raspberry Pi 5 (#9)
+
+El 2026-12-01 se ejecutó una vez en cada equipo el arnés de la revisión `5cef9c7`,
+primero en PoW a 14 bits y después en PBFT. Se ofrecieron 40 transacciones `DATA_RECORD`
+por fase con llegadas de Poisson de media 10 TX/s y semilla 7. Para repetir el ensayo,
+ejecute el siguiente comando con el entorno virtual activo.
+
+```bash
+python scripts/experiments/carrera_consensos.py --tx 40 --tasa 10 --semilla 7 --bits 14 --salida resultados-carrera
+```
+
+| Equipo | Consenso | Confirmadas / enviadas | Mediana (ms) | p95 (ms) | TX/s | CPU (s) | Punta final común |
+|---|---|---:|---:|---:|---:|---:|---|
+| A | PoW | 40 / 40 | 876,5 | 4438,4 | 5,65 | 7,80 | Sí |
+| A | PBFT | 40 / 40 | 63,3 | 108,3 | 12,81 | 2,20 | Sí |
+| B | PoW | 40 / 40 | 443,1 | 1528,5 | 8,69 | 5,44 | Sí |
+| B | PBFT | 40 / 40 | 78,5 | 118,4 | 12,79 | 2,18 | Sí |
+
+Al detener los mineros del equipo A quedaron puntas PoW distintas. El arnés minó un bloque
+de cierre fuera de la medición y comprobó la convergencia. En el equipo B bastó la
+sincronización final.
+
+En cada fase, cuatro nodos comparten un proceso de Python en un solo equipo y se comunican
+por sockets de loopback. Cada nodo usa su propia base de datos temporal. La semilla fija los
+tamaños de los registros sintéticos, los intervalos entre envíos y el nodo de entrada.
+Las llaves y las firmas se generan de nuevo en cada fase.
+
+La latencia comienza tras admitir la transacción en el nodo de entrada y termina cuando
+el observador encuentra la transacción en las cuatro cadenas. En PoW se observa la primera
+inclusión, reversible ante una reorganización. En PBFT la inclusión requiere un certificado
+de commit. El p95 usa el rango más cercano. Los TX/s relacionan las transacciones observadas
+con el tiempo desde el primer envío hasta la última confirmación. La CPU se expresa en
+segundos de proceso acumulados por los cuatro nodos. Estos resultados describen una corrida
+por equipo con esta secuencia de llegadas. Estimar la capacidad máxima o la latencia entre
+equipos requiere otro diseño experimental.
+
 ## Qué se mide y cómo
 
 `scripts/bench_rpi.py` usa el mismo código que el nodo, sin servidor, sin puertos y con un

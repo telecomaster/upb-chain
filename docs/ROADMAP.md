@@ -353,7 +353,9 @@ Flujos de trabajo y orden de dependencias:
    Sybil; con `CONSENSUS=pbft` el mismo ataque falla frente al tribunal.
    *Hecho: `security/attacks/laboratorio.py` + `scripts/laboratorio_ataques.py` (doble gasto, barrido de reorg medido en proceso, Sybil con/sin TLS, equivocación; ver `docs/laboratorio_ataques.md`); recompensas del laboratorio hechas en P1-12: recibo + repetición del escenario en el servidor.*
 2. **Carrera de consensos:** la misma carga en PoW y PBFT, latencia/TPS/CPU lado a lado (figuras OE-2).
-   *Arnés hecho en P1-1 (`scripts/experiments/carrera_consensos.py`, medido en un portátil); falta correrlo en las RPi.*
+   *Medido en portátil y en ambas Raspberry Pi 5 con cuatro nodos por loopback (P1-1, #9).
+   El [informe de hardware](benchmark_hardware.md#carrera-de-consensos-en-loopback-sobre-raspberry-pi-5-9)
+   recoge confirmaciones, latencia, TX/s, CPU y convergencia por equipo y consenso.*
 3. **Anclaje público:** sellar el hash de la cabeza en Bitcoin con OpenTimestamps cada N bloques.
    *Hecho (envío a calendarios; verificación con el cliente oficial): `ANCHOR_INTERVAL`/`ANCHOR_CALENDARS`, `blockchain/anchoring.py`, tabla `anchors`, `GET /anchors` y `GET /anchors/{n}.ots`. No se probó contra los calendarios reales en CI (los tests usan un transporte falso); la CLI de actualización guarda las pruebas mejoradas por el calendario; la comprobación en Bitcoin corresponde al operador. Ver `docs/arquitectura.md` §2.6.*
 4. **Kiosco verificador:** QR impreso en el diploma → página móvil con estado, prueba Merkle y anclaje.
@@ -367,7 +369,7 @@ Flujos de trabajo y orden de dependencias:
 8. **Elecciones estudiantiles** sobre el tipo `VOTE` existente.
    *Hecho: título, elegibilidad por credencial, estado pending/open/closed, participación y certificación del resultado al cierre (`docs/contratos.md`); la ventana por altura y el voto ponderado ya venían de P2-12.*
 9. **Arnés reproducible del paper:** `scripts/experiments/` regenera todas las tablas y figuras.
-   *Hecho: `scripts/experiments/run_all.py` (`--rapido`, `--solo`, `--salida`) regenera las tablas y figuras que corren en una laptop (Merkle, curva PoW, convergencia del reajuste, anomalías, carrera PoW/PBFT) con 5 semillas; resultados y máquina en `docs/experimentos/README.md`. Las cifras de las Pi siguen siendo solo de `bench_rpi.py`.*
+   *Hecho: `scripts/experiments/run_all.py` (`--rapido`, `--solo`, `--salida`) regenera las tablas y figuras que corren en una laptop (Merkle, curva PoW, convergencia del reajuste, anomalías, carrera PoW/PBFT) con 5 semillas; resultados y máquina en `docs/experimentos/README.md`. El [informe de hardware](benchmark_hardware.md) reúne las mediciones realizadas en las Raspberry Pi.*
 
 ## Qué ve cada usuario
 
