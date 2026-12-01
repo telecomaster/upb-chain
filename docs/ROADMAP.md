@@ -290,6 +290,8 @@ Flujos de trabajo y orden de dependencias:
     Un fallo dentro de la escritura conserva la rama anterior.
   - [x] **Conteo de transacciones.** `/stats` obtiene el total confirmado, incluido el génesis,
     del índice en memoria. La altura, la punta y el conteo se leen juntos fuera del ciclo de la API.
+  - [x] **Consulta de bloque por hash.** El explorador consulta SQLite fuera del ciclo de la
+    API. La ruta de salud sigue disponible durante la espera y el hash se coteja con la rama canónica.
 - [x] **P2-5** Dificultad por bits y elección de cadena por trabajo acumulado.
   - [x] **Consulta de trabajo en PBFT.** Cada bloque de la cadena validada aporta una unidad
     porque su dificultad es cero. El nodo obtiene el total sin recorrer el historial.

@@ -927,7 +927,7 @@ async def get_blocks(page: int = 0, size: int = 10, order: Literal["asc", "desc"
 @router.get("/blocks/hash/{block_hash}")
 async def get_block_by_hash(block_hash: str, node: NodeState = Depends(get_node)):
     """Retorna un bloque buscado por su hash SHA-256."""
-    block = node.blockchain.get_block_by_hash(block_hash)
+    block = await asyncio.to_thread(node.blockchain.get_block_by_hash, block_hash)
     if not block:
         raise HTTPException(404, f"Bloque con hash '{block_hash}' no encontrado")
     return block.to_dict()
