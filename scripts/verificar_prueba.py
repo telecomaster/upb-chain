@@ -114,11 +114,9 @@ def verificar_certificado(cert, bloque: dict, replicas: list) -> tuple:
     return True, f"{len(firmantes)} firmas válidas de réplicas distintas (cuórum {cuorum}, n={n})"
 
 
-def verificar(p: dict, bloque: dict, pbft: bool = False) -> list:
-    """Devuelve la lista de fallos (vacía = todo correcto). En PBFT no se exige trabajo
-    (el certificado se comprueba aparte con ``verificar_certificado``)."""
+def fallos_de_inclusion(p: dict, bloque: dict, tx: dict | None) -> list:
+    """Comprueba la hoja y el camino para una transacción identificada por el llamador."""
     fallos = []
-    tx = next((t for t in bloque["transactions"] if t.get("tx_id") == p["tx_id"]), None)
     if tx is None:
         fallos.append("la transacción no está en el bloque descargado")
     elif _h(json.dumps(tx, sort_keys=True)) != p["leaf"]:
@@ -127,11 +125,25 @@ def verificar(p: dict, bloque: dict, pbft: bool = False) -> list:
         fallos.append("la raíz de la prueba no coincide con el encabezado")
     if not verificar_prueba(p["leaf"], p["proof"], bloque["header"]["merkle_root"]):
         fallos.append("la prueba Merkle no llega a la raíz del encabezado")
-    if hash_bloque(bloque) != bloque["hash"] or bloque["hash"] != p["block_hash"]:
+    return fallos
+
+
+def fallos_de_bloque(bloque: dict, *, pbft: bool = False, prueba: dict | None = None) -> list:
+    """Comprueba el hash del bloque y, en PoW, el trabajo exigido por el encabezado."""
+    fallos = []
+    if (hash_bloque(bloque) != bloque["hash"]
+            or (prueba is not None and bloque["hash"] != prueba["block_hash"])):
         fallos.append("el hash del bloque no se recalcula correctamente")
     if not pbft and not cumple_bits(bloque["hash"], bloque["header"]["difficulty"]):
         fallos.append("el hash del bloque no cumple la prueba de trabajo")
     return fallos
+
+
+def verificar(p: dict, bloque: dict, pbft: bool = False) -> list:
+    """Devuelve la lista de fallos (vacía = todo correcto). En PBFT no se exige trabajo
+    (el certificado se comprueba aparte con ``verificar_certificado``)."""
+    tx = next((t for t in bloque["transactions"] if t.get("tx_id") == p["tx_id"]), None)
+    return fallos_de_inclusion(p, bloque, tx) + fallos_de_bloque(bloque, pbft=pbft, prueba=p)
 
 
 def main() -> int:

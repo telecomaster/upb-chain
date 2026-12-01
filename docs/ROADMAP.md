@@ -38,6 +38,8 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     - [x] **Evidencia de confirmación PoW.** El arnés registra la llegada de las pruebas del lote
       antes de verificarlas. Solo informa confirmaciones si las pruebas corresponden a los votos
       enviados y el bloque cumple la prueba de trabajo.
+    - [x] **Verificación por lote PoW.** El arnés comprueba el hash y la prueba de trabajo
+      una vez por bloque y valida la hoja y el camino Merkle de cada voto después de leer las pruebas.
   - [x] **Arnés PBFT por HTTP en loopback.** `scripts/experiments/latencia_pbft.py` compara votos
     sintéticos en dos redes desechables de cuatro réplicas, con y sin consultas de analítica.
     Comprueba identidad, membresía y topología antes de escribir. Registra mediana y p95

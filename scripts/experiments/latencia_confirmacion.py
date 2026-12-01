@@ -29,7 +29,7 @@ sys.path.insert(0, str(RAIZ))
 from blockchain.core.transaction import Transaction, TransactionType  # noqa: E402
 from blockchain.core.wallet import Wallet  # noqa: E402
 from config import Settings, build_settings  # noqa: E402
-from scripts.verificar_prueba import verificar  # noqa: E402
+from scripts.verificar_prueba import fallos_de_bloque, fallos_de_inclusion  # noqa: E402
 
 MAX_BLOQUES = 32
 MAX_TX_POR_BLOQUE = 32
@@ -108,9 +108,12 @@ async def _confirmar_lote(cliente, lote, altura):
     try:
         bloque = minado.json()["block"]
         indice = bloque["header"]["index"]
-        incluidas = {tx["tx_id"]: tx for tx in bloque["transactions"]}
+        transacciones = bloque["transactions"]
+        incluidas = {tx["tx_id"]: tx for tx in transacciones}
         if (type(indice) is not int or indice != altura
-                or any(incluidas.get(tx["tx_id"]) != tx for tx in lote)):
+                or len(incluidas) != len(transacciones)
+                or any(incluidas.get(tx["tx_id"]) != tx for tx in lote)
+                or fallos_de_bloque(bloque)):
             raise ConfirmacionInvalida()
         for tx_id, respuesta, _ in lecturas:
             if respuesta.status_code != 200:
@@ -118,7 +121,8 @@ async def _confirmar_lote(cliente, lote, altura):
             prueba = respuesta.json()
             if (prueba["tx_id"] != tx_id or type(prueba["block_index"]) is not int
                     or prueba["block_index"] != altura or prueba["block_hash"] != bloque["hash"]
-                    or not isinstance(prueba["proof"], list) or verificar(prueba, bloque)):
+                    or not isinstance(prueba["proof"], list)
+                    or fallos_de_inclusion(prueba, bloque, incluidas[tx_id])):
                 raise ConfirmacionInvalida()
     except (AttributeError, KeyError, TypeError, ValueError):
         raise ConfirmacionInvalida() from None

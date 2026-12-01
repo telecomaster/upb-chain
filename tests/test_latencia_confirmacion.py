@@ -1,5 +1,6 @@
 """Aceptación del arnés de confirmación por la CLI y las rutas ASGI locales."""
 
+from collections import Counter
 import json
 import math
 import os
@@ -118,9 +119,62 @@ async def test_omite_informe_si_la_evidencia_merkle_es_incorrecta(tmp_path, monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("alteracion", ["hash", "trabajo"])
+async def test_omite_informe_si_el_bloque_pow_es_invalido(tmp_path, monkeypatch, alteracion):
+    bloque = None
+    pruebas_leidas = 0
+
+    class TransporteDeControl(httpx.ASGITransport):
+        async def handle_async_request(self, solicitud):
+            nonlocal bloque, pruebas_leidas
+            respuesta = await super().handle_async_request(solicitud)
+            ruta = solicitud.url.path
+            if ruta == "/blocks/mine":
+                await respuesta.aread()
+                minado = respuesta.json()
+                bloque = minado["block"]
+                cabecera = bloque["header"]
+                bits = cabecera["difficulty"]
+                if alteracion == "hash":
+                    cabecera["nonce"] += 1
+                    assert verificar_prueba.hash_bloque(bloque) != bloque["hash"]
+                    assert verificar_prueba.cumple_bits(bloque["hash"], bits)
+                else:
+                    # Conserva la dificultad y encuentra un nonce que incumpla ese umbral.
+                    for _ in range(16):
+                        cabecera["nonce"] += 1
+                        bloque["hash"] = verificar_prueba.hash_bloque(bloque)
+                        if not verificar_prueba.cumple_bits(bloque["hash"], bits):
+                            break
+                    assert not verificar_prueba.cumple_bits(bloque["hash"], bits)
+                    assert verificar_prueba.hash_bloque(bloque) == bloque["hash"]
+                return httpx.Response(200, json=minado)
+
+            if ruta.endswith("/proof"):
+                await respuesta.aread()
+                prueba = respuesta.json()
+                prueba["block_hash"] = bloque["hash"]
+                assert verificar_prueba.verificar_prueba(
+                    prueba["leaf"], prueba["proof"], bloque["header"]["merkle_root"],
+                )
+                pruebas_leidas += 1
+                return httpx.Response(200, json=prueba)
+            return respuesta
+
+    monkeypatch.setattr(latencia_confirmacion.httpx, "ASGITransport", TransporteDeControl)
+    with latencia_confirmacion._entorno_temporal(tmp_path):
+        with pytest.raises(latencia_confirmacion.ConfirmacionInvalida):
+            await latencia_confirmacion._medir(1, 2, tmp_path)
+    assert pruebas_leidas == 2
+
+
+@pytest.mark.asyncio
 async def test_registra_llegadas_del_lote_antes_de_validar_las_pruebas(tmp_path, monkeypatch):
     tiempo = 0
-    eventos = []
+    lotes = []
+    hash_bloque = verificar_prueba.hash_bloque
+    cumple_bits = verificar_prueba.cumple_bits
+    comprobar_camino = verificar_prueba.verificar_prueba
 
     class TransporteCronometrado(httpx.ASGITransport):
         async def handle_async_request(self, solicitud):
@@ -131,24 +185,44 @@ async def test_registra_llegadas_del_lote_antes_de_validar_las_pruebas(tmp_path,
                 tiempo += 0.001
             elif ruta == "/blocks/mine":
                 tiempo += 0.020
+                await respuesta.aread()
+                lotes.append((respuesta.json()["block"]["hash"], []))
             elif ruta.endswith("/proof"):
                 tiempo += 0.003
-                eventos.append("llegada")
+                await respuesta.aread()
+                lotes[-1][1].append(("llegada", respuesta.json()["leaf"]))
             return respuesta
 
-    def verificar_con_demora(*args, **kwargs):
+    def observar_hash(bloque):
+        lotes[-1][1].append(("hash", bloque["hash"]))
+        return hash_bloque(bloque)
+
+    def observar_trabajo(digest, bits):
+        lotes[-1][1].append(("trabajo", digest))
+        return cumple_bits(digest, bits)
+
+    def verificar_con_demora(hoja, camino, raiz):
         nonlocal tiempo
         tiempo += 1
-        eventos.append("verificacion")
-        return verificar_prueba.verificar(*args, **kwargs)
+        lotes[-1][1].append(("inclusion", hoja))
+        return comprobar_camino(hoja, camino, raiz)
 
     monkeypatch.setattr(latencia_confirmacion.httpx, "ASGITransport", TransporteCronometrado)
     monkeypatch.setattr(latencia_confirmacion, "perf_counter", lambda: tiempo)
-    monkeypatch.setattr(latencia_confirmacion, "verificar", verificar_con_demora, raising=False)
+    monkeypatch.setattr(verificar_prueba, "hash_bloque", observar_hash)
+    monkeypatch.setattr(verificar_prueba, "cumple_bits", observar_trabajo)
+    monkeypatch.setattr(verificar_prueba, "verificar_prueba", verificar_con_demora)
     with latencia_confirmacion._entorno_temporal(tmp_path):
-        informe = await latencia_confirmacion._medir(1, 2, tmp_path)
+        informe = await latencia_confirmacion._medir(2, 2, tmp_path)
 
-    assert eventos == ["llegada", "llegada", "verificacion", "verificacion"] * 2
+    assert len(lotes) == 4
+    for digest, eventos in lotes:
+        llegadas = eventos[:2]
+        assert [tipo for tipo, _ in llegadas] == ["llegada", "llegada"]
+        assert Counter(eventos[2:]) == Counter([
+            ("hash", digest), ("trabajo", digest),
+            *(("inclusion", hoja) for _, hoja in llegadas),
+        ])
     for fase in ("sin_analitica", "con_analitica"):
-        assert informe[fase]["confirmadas"] == 2
+        assert informe[fase]["confirmadas"] == 4
         assert informe[fase]["latencia_ms"] == {"mediana": 26, "p95": 27}
