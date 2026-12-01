@@ -208,6 +208,9 @@ Flujos de trabajo y orden de dependencias:
   - [x] Si el navegador carece de Web Crypto, abrir, crear e importar muestran cómo acceder
     a la billetera con cifrado. La copia guardada y la sesión activa se conservan.
 - [x] **P2-2** Pruebas de inclusión Merkle (`GET /tx/{id}/proof`) y verificador liviano (`scripts/verificar_prueba.py`: en PoW comprueba los bits; en PBFT comprueba el certificado de commit, firmas de >= 2f+1 réplicas, y el conjunto de réplicas se toma del nodo salvo `--replicas`).
+  - [x] **Reutilización del árbol Merkle.** Las consultas de prueba de una transacción y del
+    anclaje de una credencial reutilizan los niveles del último bloque consultado por el nodo.
+    La prueba usa el bloque canónico consultado, incluso tras una reorganización.
 - [x] **P2-3** Credenciales como W3C Verifiable Credentials / Open Badges 3.0 con `did:web` para la UPB. Alineado con (no certificado ni validado contra esquemas oficiales); VC sin `proof` propio, ancla en cadena como evidencia; ver `docs/credenciales_vc.md`.
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
 - [x] **P2-5** Dificultad por bits y elección de cadena por trabajo acumulado.

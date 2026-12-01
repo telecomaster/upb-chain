@@ -22,6 +22,8 @@ cambiarlas altera GENESIS_HASH y todos los hashes de bloque):
 """
 import hashlib
 import json
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import List
 
 
@@ -38,16 +40,54 @@ def _par(izq: str, der: str) -> str:
     return _sha256_hex(izq + der)
 
 
+def _siguiente_nivel(nivel: List[str]) -> List[str]:
+    if len(nivel) % 2:
+        nivel.append(nivel[-1])
+    return [_par(nivel[i], nivel[i + 1]) for i in range(0, len(nivel), 2)]
+
+
 def merkle_root_from_leaves(leaves: List[str]) -> str:
     """Raíz a partir de hojas ya hasheadas (lista vacía → sha256 de b"")."""
     if not leaves:
         return hashlib.sha256(b"").hexdigest()
     nivel = list(leaves)
     while len(nivel) > 1:
-        if len(nivel) % 2 != 0:
-            nivel.append(nivel[-1])
-        nivel = [_par(nivel[i], nivel[i + 1]) for i in range(0, len(nivel), 2)]
+        nivel = _siguiente_nivel(nivel)
     return nivel[0]
+
+
+@dataclass(frozen=True)
+class MerkleTree:
+    """Niveles inmutables de un árbol, reutilizables entre pruebas."""
+
+    niveles: tuple[tuple[str, ...], ...]
+
+    @classmethod
+    def from_leaves(cls, leaves: Iterable[str]) -> "MerkleTree":
+        nivel = list(leaves)
+        niveles = [tuple(nivel)]
+        while len(nivel) > 1:
+            nivel = _siguiente_nivel(nivel)
+            niveles.append(tuple(nivel))
+        return cls(tuple(niveles))
+
+    @property
+    def leaves(self) -> tuple[str, ...]:
+        return self.niveles[0]
+
+    def proof(self, index: int) -> List[dict]:
+        """Camino de hermanos en O(log n), con el lado de cada hermano."""
+        if not 0 <= index < len(self.leaves):
+            raise IndexError("índice de hoja fuera de rango")
+        prueba: List[dict] = []
+        for nivel in self.niveles[:-1]:
+            if index % 2 == 0:
+                hermano = min(index + 1, len(nivel) - 1)
+                prueba.append({"hash": nivel[hermano], "position": "right"})
+            else:
+                prueba.append({"hash": nivel[index - 1], "position": "left"})
+            index //= 2
+        return prueba
 
 
 def build_proof(leaves: List[str], index: int) -> List[dict]:
@@ -58,18 +98,7 @@ def build_proof(leaves: List[str], index: int) -> List[dict]:
     """
     if not 0 <= index < len(leaves):
         raise IndexError("índice de hoja fuera de rango")
-    nivel = list(leaves)
-    prueba: List[dict] = []
-    while len(nivel) > 1:
-        if len(nivel) % 2 != 0:
-            nivel.append(nivel[-1])
-        if index % 2 == 0:
-            prueba.append({"hash": nivel[index + 1], "position": "right"})
-        else:
-            prueba.append({"hash": nivel[index - 1], "position": "left"})
-        nivel = [_par(nivel[i], nivel[i + 1]) for i in range(0, len(nivel), 2)]
-        index //= 2
-    return prueba
+    return MerkleTree.from_leaves(leaves).proof(index)
 
 
 def verify_proof(leaf: str, proof: List[dict], root: str) -> bool:

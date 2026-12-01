@@ -43,7 +43,7 @@ from api.metrics import EventCounters, CONTENT_TYPE as METRICS_CONTENT_TYPE, bui
 from blockchain.anchoring import AnchorService, quien_ancla, responsable_pbft
 from blockchain.core.chain import Blockchain
 from blockchain.core.limits import check_tx_size
-from blockchain.core.merkle import build_proof, leaf_hash
+from blockchain.core.merkle import MerkleTree, leaf_hash
 from blockchain.core import commitment
 from blockchain.core.transaction import (
     Transaction,
@@ -66,7 +66,7 @@ from blockchain.core.wallet import Wallet, derive_address, public_key_from_priva
 from blockchain.consensus.proof_of_work import ProofOfWork
 from blockchain.consensus.termico import FrenoTermico
 from blockchain.consensus.pbft import PBFTConfigError, PBFTReplica, PBFTTransport, ReplicaSet
-from blockchain.core.block import GENESIS_HASH
+from blockchain.core.block import Block, GENESIS_HASH
 from blockchain.core.transfer import DEFAULT_ACTIVATION_HEIGHT, DEFAULT_CHAIN_ID
 from blockchain.contracts.credential import CredentialState, CredentialStatus, credential_id_of_tx
 from api.openbadge_issuer import build_openbadge_issuer_router
@@ -215,6 +215,28 @@ class NodeState:
     anchors: Optional[AnchorService] = None   # idea 3: anclaje público (None = apagado)
     federated: Optional[_fed.FederadoIA] = None   # idea 6: IA federada (None = apagada)
     anomaly_training_task: Optional[asyncio.Task[dict]] = None
+    _arbol_merkle: Optional[tuple[Block, str, MerkleTree]] = field(default=None, init=False,
+                                                                   repr=False, compare=False)
+
+    def prueba_inclusion(self, tx_id: str, block: Block, position: int) -> dict:
+        """Construye la prueba para el bloque devuelto por la consulta canónica."""
+        block_hash = block.hash
+        entrada = self._arbol_merkle
+        # Una reorganización puede traer otro bloque a la misma altura. La referencia
+        # y el hash de esta entrada corresponden al bloque que devolvió el índice.
+        if entrada is None or entrada[0] is not block or entrada[1] != block_hash:
+            arbol = MerkleTree.from_leaves(leaf_hash(t) for t in block.transactions)
+            self._arbol_merkle = (block, block_hash, arbol)
+        else:
+            arbol = entrada[2]
+        return {
+            "tx_id": tx_id,
+            "block_index": block.header.index,
+            "block_hash": block_hash,
+            "merkle_root": block.header.merkle_root,
+            "leaf": arbol.leaves[position],
+            "proof": arbol.proof(position),
+        }
 
     # ── IA federada (idea 6): resúmenes y banderas entre nodos; no es consenso ──
     def federated_sync(self) -> dict:
@@ -1033,16 +1055,7 @@ async def get_tx_proof(tx_id: str, node: NodeState = Depends(get_node)):
     """
     found = node.blockchain.locate_transaction(tx_id)
     if found is not None:
-        block, i = found
-        hojas = [leaf_hash(t) for t in block.transactions]
-        return {
-            "tx_id": tx_id,
-            "block_index": block.header.index,
-            "block_hash": block.hash,
-            "merkle_root": block.header.merkle_root,
-            "leaf": hojas[i],
-            "proof": build_proof(hojas, i),
-        }
+        return node.prueba_inclusion(tx_id, *found)
     if any(t.tx_id == tx_id for t in node.blockchain.mempool):
         raise HTTPException(404, "Transacción pendiente: aún no está en un bloque, sin prueba")
     raise HTTPException(404, "Transacción no encontrada")
@@ -1717,10 +1730,7 @@ def _vc_ancla(node: NodeState, cred) -> dict:
     found = node.blockchain.locate_transaction(cred.tx_hash)
     if found is None:
         raise HTTPException(404, "Credencial sin ancla en la cadena")
-    block, i = found
-    hojas = [leaf_hash(t) for t in block.transactions]
-    return {"tx_id": cred.tx_hash, "block_index": block.header.index, "block_hash": block.hash,
-            "merkle_root": block.header.merkle_root, "leaf": hojas[i], "proof": build_proof(hojas, i)}
+    return node.prueba_inclusion(cred.tx_hash, *found)
 
 
 def _vc_de(node: NodeState, request: Request, credential_id: str, disclosure=None) -> dict:
