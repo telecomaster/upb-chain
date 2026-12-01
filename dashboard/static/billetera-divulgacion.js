@@ -1,4 +1,4 @@
-import { arbolMerkle, fieldLeaf, parsearDivulgacion, valorCanonico } from './compromiso.js';
+import { arbolMerkle, compararClavesUnicode, fieldLeaf, parsearDivulgacion, valorCanonico } from './compromiso.js';
 
 const hex32 = /^[0-9a-f]{32}$/;
 const hex64 = /^[0-9a-f]{64}$/;
@@ -15,7 +15,7 @@ export async function prepararDivulgacion(registro, compromiso) {
   if (compromiso?.credential_id !== registro.credential_id) {
     throw new RegistroInvalido('La credencial del registro no figura entre los diplomas confirmados de esta billetera.');
   }
-  const campos = Object.keys(registro.fields).sort();
+  const campos = Object.keys(registro.fields).sort(compararClavesUnicode);
   if (!campos.length || campos.length !== Object.keys(registro.salts).length || campos.some((nombre) =>
     !Object.hasOwn(registro.salts, nombre) || typeof registro.salts[nombre] !== 'string' ||
     !hex32.test(registro.salts[nombre]))) {
