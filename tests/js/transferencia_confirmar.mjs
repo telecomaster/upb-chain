@@ -73,10 +73,68 @@ function diferirPeticion(rutaDiferida) {
   };
   return {
     peticion,
-    responder: (ok, payload) => resolver({ ok, status: ok ? 200 : 422, json: async () => payload }),
+    responder: (ok, payload, status = ok ? 200 : 422) => resolver({ ok, status, json: async () => payload }),
     restaurar: () => { globalThis.fetch = base; },
   };
 }
+
+async function enviarTransferenciaAceptada() {
+  llenarBorrador();
+  const post = diferirPeticion('/transactions');
+  try {
+    const envio = el('btn-enviar').onclick();
+    const id = JSON.parse((await post.peticion).body).tx_id;
+    post.responder(true, { tx_id: id, status: 'PENDING' });
+    await envio;
+    assert.equal(el('btn-consultar-recibo').hidden, false);
+    return id;
+  } finally { post.restaurar(); }
+}
+
+test('el recibo distingue pendiente, no encontrada, error de consulta y confirmación con prueba', async () => {
+  await importar('1');
+  const id = await enviarTransferenciaAceptada();
+  const ruta = '/transactions/' + id + '/status';
+  const aviso = el('recibo-estado');
+  const enlaces = [];
+  globalThis.document.createElement = etiqueta => ({ etiqueta });
+  aviso.append = (...nodos) => enlaces.push(...nodos.filter(n => n.etiqueta === 'a'));
+  async function consultar(status, cuerpo) {
+    const peticion = diferirPeticion(ruta);
+    try {
+      const consulta = el('btn-consultar-recibo').onclick();
+      await peticion.peticion;
+      peticion.responder(status === 200, cuerpo, status);
+      await consulta;
+    } finally { peticion.restaurar(); }
+  }
+  await consultar(200, { tx_id: id, status: 'pending', block: null, proof_url: null });
+  assert.match(aviso.textContent, /pendiente/i);
+  await consultar(404, {});
+  assert.match(aviso.textContent, /no se encontró/i);
+  await consultar(503, {});
+  assert.match(aviso.textContent, /no se pudo consultar/i);
+  assert.equal(enlaces.length, 0);
+  await consultar(200, { tx_id: id, status: 'confirmed', block: 7, proof_url: '/tx/' + id + '/proof' });
+  assert.match(aviso.textContent, /confirmada.+bloque 7/i);
+  assert.deepEqual(enlaces.map(e => e.href), ['/tx/' + id + '/proof']);
+});
+
+test('volver a la misma cuenta descarta una consulta de recibo de su sesión anterior', async () => {
+  await importar('1');
+  const id = await enviarTransferenciaAceptada();
+  const peticion = diferirPeticion('/transactions/' + id + '/status');
+  try {
+    const consulta = el('btn-consultar-recibo').onclick();
+    await peticion.peticion;
+    await importar('2');
+    await importar('1');
+    peticion.responder(true, { tx_id: id, status: 'confirmed', block: 5, proof_url: '/tx/' + id + '/proof' });
+    await consulta;
+    assert.equal(el('btn-consultar-recibo').hidden, true);
+    assert.equal(el('recibo-estado').textContent, '');
+  } finally { peticion.restaurar(); }
+});
 
 test('actualizar y cancelar preservan el borrador; reemplazar lo limpia', async () => {
   await importar('2');
