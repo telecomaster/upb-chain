@@ -1,7 +1,9 @@
 """Tests de P1-4: listado por emisor, historial de credencial y formulario del dashboard."""
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 from blockchain.core.wallet import Wallet
+from tests.helpers import make_app
 from tests.test_credentials_chain import (  # noqa: F401  (fixtures y ayudantes)
     _datos, _emitir, _minar_api, _registrar, _revocar, client, nodo,
 )
@@ -41,6 +43,44 @@ async def test_emisor_e_historial_emitir_minar_revocar_minar(client):
     for d in (lista[0], h):
         assert "grade" not in d and "student_name" not in d and "metadata" not in d
         assert "Carla" not in str(d)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("modo", "reproducidos"), [("fast", 1), ("full", 3)])
+async def test_primera_lectura_del_historial_tras_revocacion(tmp_path, modo, reproducidos):
+    autoridad, emisor = Wallet.generate(), Wallet.generate()
+    app = make_app(tmp_path, autoridad=autoridad, snapshot_interval=2, revalidate_on_start=modo)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as cliente:
+            await _registrar(cliente, emisor)
+            await _minar_api(cliente)
+            emision = await _emitir(cliente, emisor, Wallet.generate())
+            assert emision.status_code == 200
+            cid = emision.json()["credential_id"]
+            assert await _minar_api(cliente) == 2
+            revocacion = await _revocar(cliente, emisor, cid)
+            assert revocacion.status_code == 200
+            assert await _minar_api(cliente) == 3
+            ruta = f"/credentials/{cid}/history"
+            respuesta = await cliente.get(ruta)
+            assert respuesta.status_code == 200
+            esperado = respuesta.json()
+            assert esperado["status"] == "REVOKED"
+            assert [(e["event"], e["block"], e["tx_id"]) for e in esperado["events"]] == [
+                ("ISSUED", 2, emision.json()["tx_id"]), ("REVOKED", 3, revocacion.json()["tx_id"]),
+            ]
+    finally:
+        app.state.node.blockchain.close()
+
+    nueva = make_app(tmp_path, autoridad=autoridad, snapshot_interval=2, revalidate_on_start=modo)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=nueva), base_url="http://127.0.0.1") as cliente:
+            primera = await cliente.get(ruta)
+            assert primera.status_code == 200
+            assert primera.json() == esperado
+        assert nueva.state.node.blockchain.replayed_on_start == reproducidos
+    finally:
+        nueva.state.node.blockchain.close()
 
 
 @pytest.mark.asyncio

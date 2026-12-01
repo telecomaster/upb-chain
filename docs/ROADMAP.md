@@ -118,6 +118,8 @@ Flujos de trabajo y orden de dependencias:
   `PENDING`/`CONFIRMED` con bloque y confirmaciones; endpoint de revocación firmado; registro de
   emisores por TX de administración firmada con la llave de autoridad del génesis.
   *Listo cuando:* emitir → minar → reiniciar → verificar da VÁLIDA en ambos nodos; tras revocar, REVOCADA.
+  - [x] La primera consulta HTTP del historial tras reiniciar conserva la emisión de la instantánea
+    y la revocación del bloque siguiente, con los mismos eventos y alturas en modos `fast` y `full`.
   - [x] La página pública y el verificador del diploma admiten vencimientos ISO 8601 con zona
     horaria. Los diplomas con fecha sin zona se siguen evaluando en hora local del nodo.
   - [x] La billetera muestra los diplomas vencidos como `EXPIRED` y conserva su descarga firmada.
