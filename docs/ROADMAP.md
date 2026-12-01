@@ -343,6 +343,8 @@ Flujos de trabajo y orden de dependencias:
 - [x] **P2-3** Credenciales como W3C Verifiable Credentials / Open Badges 3.0 con `did:web` para la UPB. Alineado con (no certificado ni validado contra esquemas oficiales); VC sin `proof` propio, ancla en cadena como evidencia; ver `docs/credenciales_vc.md`.
   - [x] **Descarga de la credencial verificable.** La exportación de la VC ejecuta la lectura
     de la cadena y de SQLite fuera del ciclo de la API. La ruta de salud responde durante la espera.
+  - [x] El verificador de la VC exportada informa si la revocación sigue pendiente y comprueba
+    que el anclaje y las divulgaciones del mismo archivo sean válidos (#35).
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
   - [x] Un arranque rechazado al importar JSON libera SQLite inmediatamente y conserva el original para reintentar la recuperación (#11).
   - [x] La exportación de SQLite abre directorios con `#` y `%` en el nombre y conserva
