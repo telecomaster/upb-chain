@@ -22,7 +22,7 @@ def main(argv=None, fetch=fetch_http) -> int:
         n = actualizar_pendientes(store, fetch)
     finally:
         store.close()
-    print(f"Anclajes mejorados a confirmados: {n}")
+    print(f"Pruebas actualizadas por los calendarios: {n}. La verificación en Bitcoin se realiza por separado.")
     return 0
 
 

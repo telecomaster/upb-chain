@@ -297,8 +297,8 @@ async function verificar(id) {
     const anc = await getJson('/anchors?from_block=' + st.block_index, signal);
     const a = anc?.anchors?.[0];
     if (!a) return;
-    const texto = a.status === 'upgraded' ? 'Anclada en Bitcoin: confirmada'
-      : a.status === 'failed' ? 'falló el anclaje' : 'Anclada en Bitcoin: pendiente';
+    const texto = a.status === 'upgraded' ? 'Prueba actualizada por el calendario. Verificación en Bitcoin pendiente'
+      : a.status === 'failed' ? 'falló el anclaje' : 'Prueba pendiente de actualización por el calendario';
     textoAnclaje = texto + ' (bloque ' + a.block_index + ')';
   } catch {
     textoAnclaje = 'No se pudo consultar el anclaje en Bitcoin.';

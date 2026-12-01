@@ -122,7 +122,7 @@ envía el **hash del bloque como 32 bytes** (el hash ya es un SHA-256; se usa ta
 "hash del archivo" del formato OTS) con `POST <calendario>/digest` (solo `urllib`, timeout 10 s)
 a cada calendario de `ANCHOR_CALENDARS`. La respuesta (un timestamp con atestación "pending")
 se guarda en la tabla `anchors` de `chain.db` (`block_index, block_hash, calendar, submitted_at,
-ots_bytes, status`: `pending`, `failed`, `orphaned`; `upgraded` queda reservado). Los fallos se
+ots_bytes, status`: `pending`, `failed`, `orphaned` y `upgraded` tras actualizar la prueba). Los fallos se
 registran y se reintentan con el siguiente bloque y al arrancar. Si una reorganización descarta el
 bloque, sus anclajes pasan a `orphaned` (misma transacción que la reorg) y la API los ignora.
 Regla contra anclar historia: un bloque múltiplo de N solo se ancla si está a lo sumo a N bloques

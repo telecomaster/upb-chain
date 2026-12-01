@@ -256,7 +256,9 @@ def test_pendientes_calcula_el_commitment_de_la_cadena_de_ops():
     assert uri == URI.decode() and ts[ini:fin] == RESP_A and fin == len(ts)
 
 
-def test_actualizar_pendientes_marca_upgraded_con_atestacion_bitcoin(tmp_path):
+def test_actualizar_pendientes_marca_upgraded_con_atestacion_bitcoin(tmp_path, capsys):
+    from scripts.actualizar_anclajes import main
+
     bc, h = _bloque_pendiente(tmp_path, RESP_A)
     # Atestación de Bitcoin: 0x00 | tag | varbytes(varuint altura 42).
     prueba = b"\x00" + TAG_BITCOIN + b"\x01\x2a"
@@ -270,7 +272,11 @@ def test_actualizar_pendientes_marca_upgraded_con_atestacion_bitcoin(tmp_path):
 
     assert actualizar_pendientes(bc.store, fetch) == 0
     assert bc.store.anchors()[0]["status"] == "pending"
-    assert actualizar_pendientes(bc.store, fetch) == 1
+    assert main(["--data-dir", str(bc.data_dir)], fetch=fetch) == 0
+    salida = capsys.readouterr().out
+    assert "Pruebas actualizadas por los calendarios: 1" in salida
+    assert "verificación en Bitcoin se realiza por separado" in salida
+    assert "confirmad" not in salida.lower()
     fila = bc.store.anchors()[0]
     assert vistos[0] == (URI.decode(), h)              # commitment = digest (sin ops)
     assert fila["status"] == "upgraded" and fila["ots_bytes"] == prueba

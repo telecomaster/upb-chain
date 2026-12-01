@@ -402,7 +402,8 @@ test('un fallo de anclaje conserva la prueba local y permite volver a consultar'
   reintento.liberar({ anchors: [{ status: 'upgraded', block_index: 1 }] });
   await siguienteTurno();
   kiosco.comprobar(a.id);
-  assert.match(motivo.textContent, /Anclada en Bitcoin: confirmada/u);
+  assert.match(motivo.textContent, /Prueba actualizada por el calendario.*Verificación en Bitcoin pendiente \(bloque 1\)/u);
+  assert.doesNotMatch(motivo.textContent, /Anclada en Bitcoin: confirmada/u);
   assert.doesNotMatch(motivo.textContent, /No se pudo consultar el anclaje en Bitcoin/u);
 });
 
