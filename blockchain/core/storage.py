@@ -55,7 +55,7 @@ automáticamente: decidir qué hacer con datos dañados es del operador.
 import hashlib
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
@@ -168,6 +168,44 @@ def _damaged(path: Path, error: Exception) -> StorageError:
     )
 
 
+def _catalogo_del_nodo(conn: sqlite3.Connection, path: Path) -> bool:
+    """Reconoce las tablas originales de P2-4; un catálogo parcial es ambiguo."""
+    objetos = dict(conn.execute(
+        "SELECT lower(name), type FROM sqlite_master WHERE type IN ('table', 'view') "
+        "AND name NOT GLOB 'sqlite_*'"
+    ))
+    if not objetos:
+        return False
+    tablas = {nombre for nombre, tipo in objetos.items() if tipo == "table"}
+
+    def columnas(tabla: str) -> set:
+        return {nombre for (nombre,) in conn.execute(
+            "SELECT lower(name) FROM pragma_table_info(?)", (tabla,)
+        )}
+
+    if "meta" in tablas:
+        if not {"key", "value"}.issubset(columnas("meta")):
+            raise StorageError(f"{path}: la tabla meta no corresponde al esquema de UPB-Chain")
+        row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if row is not None:
+            try:
+                version = int(row[0]) if isinstance(row[0], (str, bytes)) else row[0]
+            except (TypeError, ValueError):
+                version = None
+            if version != SCHEMA_VERSION:
+                raise StorageError(f"{path}: versión de esquema {row[0]} desconocida "
+                                   f"(este código usa {SCHEMA_VERSION})")
+    necesarias = {
+        "blocks": {"height", "hash", "prev_hash", "timestamp", "difficulty", "n_txs", "data"},
+        "txs": {"tx_id", "height", "position", "type", "sender", "recipient"},
+        "snapshots": {"height", "block_hash", "contracts", "states", "digest"},
+    }
+    if "meta" not in tablas or any(tabla not in tablas or not campos.issubset(columnas(tabla))
+                                   for tabla, campos in necesarias.items()):
+        raise StorageError(f"{path}: el catálogo SQLite no corresponde a UPB-Chain")
+    return True
+
+
 class ChainStore:
     """Bloques, índice de TXs y fotos de estado en un archivo SQLite.
 
@@ -189,6 +227,12 @@ class ChainStore:
             else:
                 # isolation_level=None: sin transacciones implícitas; las abrimos
                 # nosotros con BEGIN/COMMIT (ver _transaction) para que se vean.
+                # Cerrar el último escritor puede aplicar un WAL pendiente. Identificar
+                # antes la base en solo lectura conserva también una copia ajena con WAL.
+                if self.path.with_name(self.path.name + "-wal").exists():
+                    uri = self.path.resolve().as_uri() + "?mode=ro"
+                    with closing(sqlite3.connect(uri, uri=True)) as lectura:
+                        _catalogo_del_nodo(lectura, self.path)
                 self._conn = sqlite3.connect(str(self.path), check_same_thread=False,
                                              isolation_level=None)
             self._open(readonly)
@@ -197,7 +241,8 @@ class ChainStore:
                 self._conn.close()
             raise _damaged(self.path, e) from e
         except StorageError:
-            self._conn.close()
+            if hasattr(self, "_conn"):
+                self._conn.close()
             raise
 
     def _open(self, readonly: bool) -> None:
@@ -207,28 +252,21 @@ class ChainStore:
             raise sqlite3.DatabaseError(f"quick_check: {check}")
         if readonly:
             return
-        meta = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                            "AND name='meta' COLLATE NOCASE").fetchone()
-        row = None
-        if meta:
-            row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-            if row is not None:
-                try:
-                    version = int(row[0]) if isinstance(row[0], (str, bytes)) else row[0]
-                except (TypeError, ValueError):
-                    version = None
-                if version != SCHEMA_VERSION:
-                    raise StorageError(f"{self.path}: versión de esquema {row[0]} desconocida "
-                                       f"(este código usa {SCHEMA_VERSION})")
+        ocupado = _catalogo_del_nodo(conn, self.path)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute(f"PRAGMA journal_size_limit={WAL_SIZE_LIMIT}")   # el -wal no queda enorme
-        conn.executescript(_SCHEMA)
+        # Un arranque concurrente debe ver el catálogo vacío o las tablas completas.
+        if ocupado:
+            conn.executescript(_SCHEMA)
+        else:
+            conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "\nCOMMIT;")
 
         def falta_columna_intentos() -> bool:
             return all(r[1] != "attempts" for r in conn.execute("PRAGMA table_info(anchors)"))
 
-        if row is not None and not falta_columna_intentos():
+        version_registrada = conn.execute("SELECT 1 FROM meta WHERE key='schema_version'").fetchone()
+        if version_registrada and not falta_columna_intentos():
             return
         # Dos aperturas compatibles pueden coincidir al completar el esquema anterior.
         with self._transaction():

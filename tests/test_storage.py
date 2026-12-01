@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from blockchain.contracts.tokens import semester_of
+from blockchain.core.block import GENESIS_HASH
 from blockchain.core.chain import Blockchain
 from blockchain.core.storage import ChainStore, StorageError
 from blockchain.core.transaction import (Transaction, TransactionType,
@@ -91,6 +92,40 @@ def test_esquema_futuro_se_rechaza_sin_modificar_la_base(tmp_path, version):
     assert fallo.value is not None
     assert copia.read_bytes() == original
     assert list(tmp_path.iterdir()) == [copia]
+
+
+@pytest.mark.parametrize("esquema", [
+    """
+    CREATE TABLE catalogo(titulo TEXT);
+    INSERT INTO catalogo VALUES ('ejemplo');
+    """,
+    """
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO meta VALUES ('schema_version', '1');
+    CREATE TABLE blocks(codigo TEXT);
+    CREATE TABLE txs(referencia TEXT);
+    CREATE TABLE snapshots(titulo TEXT);
+    """,
+], ids=["catalogo", "tablas_homonimas"])
+def test_restaurar_una_base_ajena_la_conserva_sin_crear_otra_cadena(tmp_path, esquema):
+    base = tmp_path / "chain.db"
+    with closing(sqlite3.connect(base)) as db:
+        db.executescript(esquema)
+    original = base.read_bytes()
+    with pytest.raises(StorageError):
+        with closing(_nuevo(tmp_path, revalidate_on_start="full")):
+            pass
+    copia = base.rename(tmp_path / "copia.db")
+    assert copia.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [copia]
+
+
+def test_arranque_admite_una_base_sqlite_vacia(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "chain.db")) as db:
+        db.execute("VACUUM")
+    with closing(_nuevo(tmp_path)) as cadena:
+        assert cadena.height == 0
+        assert cadena.last_block.hash == GENESIS_HASH
 
 
 def test_esquema_actual_permite_abrir_durante_una_escritura(tmp_path):
