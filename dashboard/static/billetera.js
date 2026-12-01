@@ -6,11 +6,16 @@ import qrcode from './vendor/qrcode-generator.esm.js';
 const $ = (id) => document.getElementById(id);
 const CLAVE_ALMACEN = 'upb_wallet_v1';
 const ITER = 210000;
+const BORRADOR_INICIAL = {
+  tipo: 'transfer', destino: '', monto: '', item: '', 'item-id': '', eleccion: '', opcion: '',
+  dato: '', comision: '0',
+};
 let llave = null;      // llave privada en memoria (hex), solo mientras la página está abierta
 let direccion = null;
 let borrados = 0;      // invalida operaciones pendientes al olvidar la billetera
 let versionApertura = 0;  // invalida descifrados al instalar u olvidar una billetera
 let ultimaLecturaCuenta = 0;
+let versionSesion = 0;  // cambia aun si luego se vuelve a la misma dirección
 
 function estado(msg, error = false) {
   $('estado').textContent = msg;
@@ -78,6 +83,9 @@ async function instalarBilletera(candidata, clave, creando) {
 // ── Sesión ────────────────────────────────────────────────────────────────────
 function limpiarDatosCuenta() {
   ultimaLecturaCuenta++;
+  versionSesion++;
+  for (const [id, valor] of Object.entries(BORRADOR_INICIAL)) $(id).value = valor;
+  $('resultado').textContent = '';
   $('saldo').textContent = '-';
   $('nonce').textContent = '-';
   $('movimientos').textContent = '';
@@ -313,39 +321,51 @@ $('btn-exportar').onclick = () => {
 $('btn-refrescar').onclick = refrescar;
 $('tipo').onchange = actualizarCampos;
 
-$('btn-enviar').onclick = () => protegido(async () => {
-  if (!llave) throw new Error('Abre o crea una billetera primero.');
-  const firmante = llave;
-  const cuenta = await obtener(`/accounts/${direccion}`);
-  const entero = (id) => {
-    const n = Number($(id).value);
-    if (!Number.isSafeInteger(n)) throw new Error('El valor debe ser un entero.');
-    return n;
-  };
-  let campos;
-  const fee = entero('comision');
-  switch ($('tipo').value) {
-    case 'transfer': {
-      const destino = $('destino').value.trim(), monto = entero('monto');
-      const red = (await obtener('/health')).transfer_network_id;
-      campos = kinds.transfer(destino, monto, red);
-      if (!confirm(`¿Firmar esta transferencia?\nRed: ${red}\nDestino: ${destino}\nMonto: ${monto} PUPB\nComisión: ${fee} PUPB`)) return;
-      break;
+$('btn-enviar').onclick = async () => {
+  const sesion = versionSesion;
+  const vigente = () => sesion === versionSesion;
+  try {
+    if (!llave) throw new Error('Abre o crea una billetera primero.');
+    const firmante = llave;
+    const borrador = Object.fromEntries(Object.keys(BORRADOR_INICIAL).map((id) => [id, $(id).value]));
+    const cuenta = await obtener(`/accounts/${direccion}`);
+    if (!vigente()) return;
+    const entero = (id) => {
+      const n = Number(borrador[id]);
+      if (!Number.isSafeInteger(n)) throw new Error('El valor debe ser un entero.');
+      return n;
+    };
+    let campos;
+    const fee = entero('comision');
+    switch (borrador.tipo) {
+      case 'transfer': {
+        const destino = borrador.destino.trim(), monto = entero('monto');
+        const red = (await obtener('/health')).transfer_network_id;
+        if (!vigente()) return;
+        campos = kinds.transfer(destino, monto, red);
+        if (!confirm(`¿Firmar esta transferencia?\nRed: ${red}\nDestino: ${destino}\nMonto: ${monto} PUPB\nComisión: ${fee} PUPB`)) return;
+        break;
+      }
+      case 'redeem':
+        campos = kinds.redeem(borrador.destino.trim(), entero('monto'), borrador.item.trim(), borrador['item-id'].trim());
+        break;
+      case 'vote': campos = kinds.vote(borrador.eleccion.trim(), borrador.opcion.trim()); break;
+      default: campos = kinds.data(borrador.destino.trim(), { dato: borrador.dato });
     }
-    case 'redeem': campos = kinds.redeem($('destino').value.trim(), entero('monto'), $('item').value.trim(), $('item-id').value.trim()); break;
-    case 'vote': campos = kinds.vote($('eleccion').value.trim(), $('opcion').value.trim()); break;
-    default: campos = kinds.data($('destino').value.trim(), { dato: $('dato').value });
+    const tx = await buildSignedTx(firmante, { ...campos, nonce: cuenta.next_nonce, fee });
+    if (!vigente()) return;
+    const r = await fetch('/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tx) });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (!vigente()) return;
+    $('resultado').textContent = JSON.stringify(cuerpo, null, 2);
+    if (!r.ok) throw new Error(cuerpo.detail || `Error HTTP ${r.status}`);
+    estado('Transacción enviada: ' + cuerpo.tx_id);
+    refrescar();
+  } catch (e) {
+    if (vigente()) estado(e.message || String(e), true);
   }
-  if (!firmante || llave !== firmante) throw new Error('La cuenta cambió. Revisa la transferencia.');
-  const tx = await buildSignedTx(firmante, { ...campos, nonce: cuenta.next_nonce, fee });
-  const r = await fetch('/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(tx) });
-  const cuerpo = await r.json().catch(() => ({}));
-  $('resultado').textContent = JSON.stringify(cuerpo, null, 2);
-  if (!r.ok) throw new Error(cuerpo.detail || `Error HTTP ${r.status}`);
-  estado('Transacción enviada: ' + cuerpo.tx_id);
-  refrescar();
-});
+};
 
 // El navegador conserva el fragmento en el cliente. Se aceptan también los QR ya impresos.
 const params = new URLSearchParams(location.search);
