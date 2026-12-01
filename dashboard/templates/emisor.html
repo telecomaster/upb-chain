@@ -38,6 +38,21 @@
           <button type="button" class="primary" id="issuer-new">Emitir credencial</button>
         </div>
         <div class="list-head"><span id="issuer-address" class="address"></span><button type="button" id="issuer-refresh">Actualizar</button></div>
+        <div class="form-grid" role="search" aria-label="Filtrar credenciales">
+          <label>Buscar por título o ID
+            <input id="issuer-search" type="search" autocomplete="off" aria-controls="issuer-list">
+          </label>
+          <label>Estado
+            <select id="issuer-status-filter" aria-controls="issuer-list">
+              <option value="">Todos los estados</option>
+              <option value="CONFIRMED">Válida</option>
+              <option value="PENDING">Emisión pendiente</option>
+              <option value="REVOKE_PENDING">Revocación pendiente</option>
+              <option value="REVOKED">Revocada</option>
+              <option value="EXPIRED">Expirada</option>
+            </select>
+          </label>
+        </div>
         <p id="issuer-list-status" role="status"></p>
         <ul id="issuer-list" class="records"></ul>
         <section class="detail" id="issuer-detail" hidden aria-labelledby="issuer-detail-title">

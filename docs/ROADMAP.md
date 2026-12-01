@@ -192,6 +192,8 @@ Flujos de trabajo y orden de dependencias:
     Salud responde mientras espera y la página conserva el aviso de revocación pendiente.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
+  - [x] El espacio emisor permite buscar las credenciales cargadas por título o ID y filtrar
+    por estado, incluida la revocación pendiente. Los filtros se conservan al actualizar (#16).
   - [x] El listado del emisor agrupa las emisiones y revocaciones pendientes por credencial
     en una pasada y conserva el orden y la vigencia del resumen.
     Una sola vista de la cadena reúne estado, altura y movimientos pendientes. El listado espera
