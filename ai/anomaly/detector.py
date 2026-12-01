@@ -435,6 +435,10 @@ class TransactionAnomalyDetector:
         }
 
 
+# Último intervalo, media y desviación de la misma ventana de bloques.
+_EstadisticasIntervalo = Tuple[float, np.floating, np.floating]
+
+
 class BlockAnomalyDetector:
     """Detecta bloques con tiempos de minado, dificultades o tamaños anómalos."""
 
@@ -471,8 +475,14 @@ class BlockAnomalyDetector:
             times.pop(0)
             sizes.pop(0)
 
-        score, explanation = self._evaluate(timestamp, n_tx, difficulty, times)
-        explicacion = self._explicacion_reglas(timestamp, n_tx, times)
+        estadisticas = None
+        if len(times) >= 3:
+            intervalos = [times[i] - times[i - 1] for i in range(1, len(times))]
+            media, desviacion = np.mean(intervalos), np.std(intervalos)
+            estadisticas = (timestamp - times[-2], media, desviacion)
+
+        score, explanation = self._evaluate(n_tx, estadisticas)
+        explicacion = self._explicacion_reglas(n_tx, estadisticas)
 
         return AnomalyReport(
             explicacion=explicacion, resumen=resumen_explicacion(explicacion, score >= self.THRESHOLD),
@@ -488,18 +498,14 @@ class BlockAnomalyDetector:
             explanation=explanation,
         )
 
-    def _evaluate(self, ts: float, n_tx: int, difficulty: int, times: List[float]) -> Tuple[float, List[str]]:
+    def _evaluate(
+        self, n_tx: int, estadisticas: Optional[_EstadisticasIntervalo]
+    ) -> Tuple[float, List[str]]:
         score = 0.0
         explanation = []
 
-        if len(times) >= 3:
-            intervals = [
-                times[i] - times[i - 1]
-                for i in range(1, len(times))
-            ]
-            mean_interval = np.mean(intervals)
-            std_interval = np.std(intervals)
-            last_interval = ts - times[-2] if len(times) >= 2 else mean_interval
+        if estadisticas is not None:
+            last_interval, mean_interval, std_interval = estadisticas
             if std_interval > 0 and abs(last_interval - mean_interval) > 3 * std_interval:
                 score += 0.5
                 explanation.append(f"Intervalo de bloque anómalo: {last_interval:.1f}s (media={mean_interval:.1f}s)")
@@ -517,13 +523,13 @@ class BlockAnomalyDetector:
         return min(score, 1.0), explanation
 
     @staticmethod
-    def _explicacion_reglas(ts: float, n_tx: int, times: List[float]) -> List[dict]:
+    def _explicacion_reglas(n_tx: int, estadisticas: Optional[_EstadisticasIntervalo]) -> List[dict]:
         """Detector heurístico: cada regla con valor observado, umbral y puntos que suma (mismo formato que TX)."""
         desvio, umbral, activa_int = 0.0, 0.0, False
-        if len(times) >= 3:
-            intervalos = [times[i] - times[i - 1] for i in range(1, len(times))]
-            media, desv = float(np.mean(intervalos)), float(np.std(intervalos))
-            desvio = abs((ts - times[-2]) - media)
+        if estadisticas is not None:
+            ultimo_intervalo, media_np, desv_np = estadisticas
+            media, desv = float(media_np), float(desv_np)
+            desvio = abs(ultimo_intervalo - media)
             umbral = 3 * desv
             activa_int = desv > 0 and desvio > umbral
         reglas = [("desvio_intervalo", desvio, umbral, activa_int, 0.5, "|intervalo - media| > 3·desv"),
