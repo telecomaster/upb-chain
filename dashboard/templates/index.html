@@ -942,19 +942,29 @@ async function mineBlock() {
 // ── Chart TX ──────────────────────────────────────────────
 let sseVivo = false;   // true mientras EventSource está conectado (P2-7); si no, rige el sondeo
 let txChart = null;
+let consultaAnalitica = null;
+let ultimaConsultaAnalitica = 0;
+let informeAnaliticaMostrado = 0;
+
+function solicitarInformeAnalitica() {
+  if (!consultaAnalitica) {
+    consultaAnalitica = {
+      turno: ++ultimaConsultaAnalitica,
+      respuesta: fetchJSON('/ai/analytics').finally(() => { consultaAnalitica = null; }),
+    };
+  }
+  return consultaAnalitica;
+}
+
 async function loadAnalytics() {
-  const { ok, data } = await fetchJSON('/ai/analytics');
-  if (!ok || !data) return;
+  const { turno, respuesta } = solicitarInformeAnalitica();
+  const { ok, data } = await respuesta;
+  if (!ok || !data || turno <= informeAnaliticaMostrado) return;
+  informeAnaliticaMostrado = turno;
 
   document.getElementById('ai-tps').textContent        = (data.throughput_tps ?? 0).toFixed(4);
   document.getElementById('ai-block-time').textContent  = (data.avg_block_time_s ?? 0).toFixed(1) + 's';
   document.getElementById('ai-creds').textContent       = data.credential_stats?.active ?? 0;
-
-  const st = await fetchJSON('/ai/anomaly/stats');
-  if (st.ok && st.data) {
-    document.getElementById('ai-model-status').textContent =
-      `Detector de TX: ${st.data.label} · mínimo para entrenar: ${st.data.min_samples} TX`;
-  }
 
   const dist = data.tx_type_distribution || {};
   const labels = Object.keys(dist);
@@ -976,6 +986,12 @@ async function loadAnalytics() {
       maintainAspectRatio: false,
     }
   });
+
+  const st = await fetchJSON('/ai/anomaly/stats');
+  if (turno === informeAnaliticaMostrado && st.ok && st.data) {
+    document.getElementById('ai-model-status').textContent =
+      `Detector de TX: ${st.data.label} · mínimo para entrenar: ${st.data.min_samples} TX`;
+  }
 }
 
 // ── Credenciales ──────────────────────────────────────────
@@ -1672,7 +1688,7 @@ async function exportReport(btn) {
   btn.disabled = true;
 
   try {
-    const { ok, data } = await fetchJSON('/ai/analytics');
+    const { ok, data } = await solicitarInformeAnalitica().respuesta;
     if (!ok || !data) throw new Error('Sin datos');
 
     const date    = new Date().toISOString().split('T')[0];
