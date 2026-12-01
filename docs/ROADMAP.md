@@ -444,6 +444,8 @@ Flujos de trabajo y orden de dependencias:
 - [x] **Descarga del Open Badge desde ambas Pi (P2-3).** Un solo directorio de emisión
   alimenta las réplicas de la LAN. En una cadena de laboratorio, el estudiante cambió
   de nodo y descargó el mismo SVG; el empleador detectó la revocación en ese archivo.
+  - [x] La CLI local comprueba la firma y el estado de la credencial incrustada en el SVG descargado.
+    Una lista de estado posterior permite detectar la revocación del diploma (#39).
 
 | Usuario | Tras P0 | Tras P1 | Tras P2 |
 | --- | --- | --- | --- |

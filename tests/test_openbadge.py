@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from xml.etree import ElementTree as ET
 
 from cryptography.hazmat.primitives import serialization
@@ -130,6 +131,8 @@ async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
     raiz = ET.fromstring(descarga.content)
     incrustado = raiz.find("{https://purl.imsglobal.org/ob/v3p0}credential")
     assert incrustado is not None and incrustado.get("verify") == token_original
+    diploma_svg = tmp_path / "openbadge-descargado.svg"
+    diploma_svg.write_bytes(descarga.content)
     assert "Carla Rojas" not in descarga.text and "grade" not in descarga.text
     assert jwt.get_unverified_header(token_original)["typ"] == "JWT"
     claims = jwt.decode(token_original, llave.public_key(), algorithms=["RS256"])
@@ -139,14 +142,21 @@ async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
     assert (tmp_path / "reemitido.jwt").read_text(encoding="utf-8") == token_original
     node = shutil.which("node")
     script = Path(__file__).resolve().parents[1] / "scripts" / "verificar_estado_openbadge.mjs"
+    script_svg = script.with_name("verificar_estado_openbadge_svg.py")
 
-    def verificar(codigo, texto):
+    def verificar(codigo, texto, archivo=jwt_diploma):
         if node:
-            resultado = subprocess.run([node, str(script), str(jwt_diploma), str(lista),
-                                        str(jwk), perfil, kid], capture_output=True, text=True,
+            comando = [sys.executable, str(script_svg)] if archivo.suffix == ".svg" else [
+                node, str(script)]
+            resultado = subprocess.run([*comando, str(archivo), str(lista), str(jwk), perfil, kid],
+                                       capture_output=True, text=True,
+                                       env=dict(os.environ, PYTHONIOENCODING="utf-8"),
                                        encoding="utf-8", timeout=10)
-            assert resultado.returncode == codigo, resultado.stderr
+            assert resultado.returncode == codigo, resultado.stdout + resultado.stderr
             assert texto in resultado.stdout + resultado.stderr
+            if codigo == 2:
+                assert not resultado.stdout.strip()
+                assert "ESTADO SIN VERIFICAR" in resultado.stderr
 
     def lista_firmada(revocada):
         assert estado_openbadge.main(args_actualizar) == 0
@@ -189,6 +199,22 @@ async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
 
     lista_firmada(False)
     verificar(0, "VIGENTE")
+    verificar(0, "VIGENTE", diploma_svg)
+    modificado = tmp_path / "openbadge-modificado.svg"
+    sin_credencial = ET.fromstring(descarga.content)
+    sin_credencial.remove(sin_credencial.find(incrustado.tag))
+    modificado.write_bytes(ET.tostring(sin_credencial, encoding="utf-8"))
+    verificar(2, "ESTADO SIN VERIFICAR", modificado)
+    ambiguo = ET.fromstring(descarga.content)
+    ET.SubElement(ambiguo, incrustado.tag, verify=token_original)
+    modificado.write_bytes(ET.tostring(ambiguo, encoding="utf-8"))
+    verificar(2, "ESTADO SIN VERIFICAR", modificado)
+    alterado = ET.fromstring(descarga.content)
+    cabecera, carga, firma = token_original.split(".")
+    otro_inicio = "A" if firma[0] != "A" else "B"
+    alterado.find(incrustado.tag).set("verify", f"{cabecera}.{carga}.{otro_inicio}{firma[1:]}")
+    modificado.write_bytes(ET.tostring(alterado, encoding="utf-8"))
+    verificar(2, "Firma RSA inv", modificado)
     estado_previo = lista.read_bytes()
     monkeypatch.setattr(estado_openbadge, "fetch_http",
                         lambda _: lambda ruta: {"issuer_address": emisor.address, "credentials": []})
@@ -204,6 +230,7 @@ async def test_revocacion_ob3_w3c(client, nodo, tmp_path, monkeypatch):
     historial = (await client.get(ruta_resumen)).json()
     lista_firmada(True)
     verificar(1, "REVOCADA")
+    verificar(1, "REVOCADA", diploma_svg)
     assert (await client.get(estudiante_url)).json()["credentials"][0]["openbadge_available"]
     assert (await client.get(ruta_svg)).content == descarga.content
     assert jwt_diploma.read_text(encoding="utf-8") == token_original

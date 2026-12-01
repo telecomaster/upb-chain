@@ -179,6 +179,14 @@ El código de salida es 0 para un índice vigente según la lista presentada, 1 
 y 2 para verificación fallida. Si no hay una lista vigente y verificable, el estado queda
 desconocido. Esta prueba cubre el perfil de emisión de UPB-Chain.
 
+Para comprobar el SVG descargado desde la billetera, usa el comando de Python con los
+mismos archivos de estado y llave. Extrae la credencial firmada y aplica las mismas
+comprobaciones con Node.js. Ambos programas operan sobre los archivos locales.
+
+```powershell
+venv\Scripts\python.exe scripts\verificar_estado_openbadge_svg.py diploma.svg estado.jwt emisor.jwk https://credenciales.example/emisores/upb https://credenciales.example/claves/rsa-01.jwk
+```
+
 La prueba de integración emite una credencial sintética, revoca en el nodo y comprueba el
 mismo diploma con las listas de ambos estados. El ensayo opcional ejecuta además
 `checkStatus` de Digital Bazaar 2.0.1 sobre los contenidos ya autenticados con PyJWT.
