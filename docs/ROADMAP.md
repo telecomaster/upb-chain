@@ -154,6 +154,8 @@ Flujos de trabajo y orden de dependencias:
     de la API. El nodo conserva el modelo anterior hasta guardar el nuevo y mantiene el contexto
     de las transacciones recibidas durante el ajuste. Si el cliente cancela, el trabajo conserva
     el cupo hasta terminar.
+  - [x] **Memoria de analítica.** El informe libera las vistas de bloques al responder.
+    Tras una reorganización, el siguiente informe refleja la rama canónica.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer
   `hardening.py` y `eclipse.py` en `/security/*` o eliminarlos.
 - [x] **P1-8 Almacenamiento a prueba de cortes.** Escritura atómica de `chain.json` (temporal +

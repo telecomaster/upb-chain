@@ -43,10 +43,6 @@ class ChainReport:
 
 
 class ChainAnalytics:
-    def __init__(self):
-        self._block_cache: List[dict] = []
-        self._last_analysis: Optional[ChainReport] = None
-
     def analyze(self, chain: List[dict], issuers: Optional[Dict[str, str]] = None,
                 local_verifications: Optional[int] = None) -> ChainReport:
         """``issuers``: registro dirección -> código de institución (estado del contrato de
@@ -55,7 +51,6 @@ class ChainAnalytics:
         if not chain:
             return ChainReport()
 
-        self._block_cache = chain
         report = ChainReport()
 
         report.chain_height = len(chain) - 1
@@ -69,7 +64,6 @@ class ChainAnalytics:
         report.network_health_score = self._health_score(report)
         report.recommendations = self._generate_recommendations(report)
 
-        self._last_analysis = report
         logger.info(f"Análisis completado: altura={report.chain_height}, TPS={report.throughput_tps:.4f}")
         return report
 
