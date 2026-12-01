@@ -291,7 +291,9 @@ Flujos de trabajo y orden de dependencias:
   `/tokens/redeem`, `/badges/award`; panel de estudiante y de emisor en el dashboard.
   Nombre provisorio `PUPB` (decisión abierta). **Hecho también:** códigos QR de evento de un solo uso (`EVENT_CODE_CREATE`/`EVENT_CODE_CLAIM`,
   `POST /tokens/event-codes`, `GET /tokens/event-codes/{id}`, reclamo firmado en `/billetera`;
-  `docs/contratos.md`). El premio automático al emitir credencial se hizo en P2-12.
+  `docs/contratos.md`). La altura, los cupos y la vigencia del QR reflejan la misma vista confirmada.
+  Mientras la consulta espera esa vista, la ruta de salud sigue disponible (#28).
+  El premio automático al emitir credencial se hizo en P2-12.
   - [x] **Consulta de una transferencia por ID (#18).** `GET /transactions/{id}/status` distingue
     un ID desconocido (404), una transferencia pendiente y una confirmada con altura y enlace a la prueba Merkle.
     Tras enviar una transferencia, la billetera permite consultar el recibo desde el aviso del envío.

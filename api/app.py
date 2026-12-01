@@ -1387,13 +1387,12 @@ async def create_event_code(request: EventCodeRequest, http: Request,
             "qr_png_base64": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
-@router.get("/tokens/event-codes/{code_id}")
-async def get_event_code(code_id: str, node: NodeState = Depends(get_node)):
-    """Estado confirmado de un código de evento: reclamos usados, vencimiento y vigencia."""
-    code = node.blockchain.contract_state("tokens").event_codes.get(code_id)
+def _estado_codigo_evento(chain: Blockchain, code_id: str) -> dict:
+    with chain._lock:
+        code = chain.contract_state("tokens").event_codes.get(code_id)
+        height = chain.contracts.height
     if code is None:
         raise HTTPException(404, "Código de evento no encontrado (o aún sin confirmar)")
-    height = node.blockchain.contracts.height
     used = len(code["claimed_by"])
     estado = ("EXHAUSTED" if used >= code["max_claims"]
               else "EXPIRED" if height >= code["expires_height"] else "OPEN")
@@ -1402,6 +1401,12 @@ async def get_event_code(code_id: str, node: NodeState = Depends(get_node)):
             "claims_left": code["max_claims"] - used, "expires_height": code["expires_height"],
             "height": height, "status": estado, "reason": code["reason"],
             "symbol": TOKEN_SYMBOL, "genesis_hash": GENESIS_HASH}
+
+
+@router.get("/tokens/event-codes/{code_id}")
+async def get_event_code(code_id: str, node: NodeState = Depends(get_node)):
+    """Estado confirmado de un código de evento: reclamos usados, vencimiento y vigencia."""
+    return await asyncio.to_thread(_estado_codigo_evento, node.blockchain, code_id)
 
 
 @router.post("/tokens/redeem")
