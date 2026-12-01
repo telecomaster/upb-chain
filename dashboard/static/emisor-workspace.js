@@ -54,6 +54,13 @@ export function filtrarFilas(filas, consulta, estado) {
   return visibles;
 }
 
+class ErrorApi extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function api(path, body, signal) {
   const response = await fetch(path, body === undefined ? { cache: 'no-store', signal } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
@@ -61,7 +68,7 @@ async function api(path, body, signal) {
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const message = typeof data?.detail === 'string' ? data.detail : 'No se pudo completar la operación (HTTP ' + response.status + ').';
-    throw new Error(message);
+    throw new ErrorApi(message, response.status);
   }
   return response.json();
 }
@@ -243,10 +250,63 @@ function initIssuer() {
     renderDetail(await request('/credentials/' + encodeURIComponent(id) + '/history'));
   }
 
-  async function signAndSend(fields) {
+  async function firmar(fields, anterior) {
+    const signal = activeRequest.signal;
     const account = await request('/accounts/' + session.address);
-    const tx = await buildSignedTx(session.key, { ...fields, nonce: account.next_nonce });
-    return request('/transactions', tx);
+    if (anterior && anterior.nonce === account.next_nonce) return anterior;
+    const firmada = await buildSignedTx(session.key, { ...fields, nonce: account.next_nonce });
+    signal.throwIfAborted();
+    return firmada;
+  }
+
+  async function signAndSend(fields) {
+    return request('/transactions', await firmar(fields));
+  }
+
+  async function consultarEmision(emision) {
+    let historial;
+    try {
+      historial = await request('/credentials/' + encodeURIComponent(emision.record.credential_id) + '/history');
+    } catch (failure) {
+      if (failure.status === 404) return null;
+      throw new Error('No se pudo consultar la emisión. Vuelve a pulsar «Firmar y emitir» para reintentar.');
+    }
+    if (historial?.credential_id !== emision.record.credential_id || !emision.intentos.has(historial.tx_id)) {
+      throw new Error('El historial muestra otra emisión para este ID. El registro privado sigue en el borrador.');
+    }
+    // El resumen pendiente no incluye la raíz. El ID firmado ya compromete toda la transacción.
+    if (historial.status === 'PENDING' && historial.block_index === null) return 'Pendiente de confirmación';
+    if (['CONFIRMED', 'EXPIRED', 'REVOKED'].includes(historial.status) &&
+        Number.isSafeInteger(historial.block_index) && historial.block_index > 0 &&
+        historial.fields_root === emision.record.fields_root) return 'Emisión confirmada';
+    throw new Error('El historial aún no permite comprobar la emisión. Vuelve a pulsar «Firmar y emitir» para reintentar.');
+  }
+
+  async function enviarEmision(emision) {
+    if (emision.intentos.size) {
+      const estado = await consultarEmision(emision);
+      if (estado) return estado;
+    }
+    const signal = activeRequest.signal;
+    emision.firmada = await firmar(emision.transaction, emision.firmada);
+    signal.throwIfAborted();
+    // Si cambió el nonce, un intento anterior aún puede aparecer en el historial.
+    emision.intentos.add(emision.firmada.tx_id);
+    let fallo;
+    try {
+      const recibo = await request('/transactions', emision.firmada);
+      if (recibo?.tx_id === emision.firmada.tx_id && recibo.status === 'pending') return 'Pendiente de confirmación';
+    } catch (failure) {
+      signal.throwIfAborted();
+      fallo = failure;
+    }
+    const estado = await consultarEmision(emision);
+    if (estado) return estado;
+    // El nodo rechazó la firma y su historial no muestra la emisión. El próximo
+    // intento puede renovar la firma, sin dejar de comprobar los intentos previos.
+    if (fallo instanceof ErrorApi && fallo.status === 400) emision.firmada = null;
+    if (fallo instanceof ErrorApi && fallo.status < 500) throw fallo;
+    throw new Error('El nodo aún no muestra la emisión. Vuelve a pulsar «Firmar y emitir» para reintentar.');
   }
 
   function showCreate() {
@@ -335,7 +395,7 @@ function initIssuer() {
     event.preventDefault();
     run(async () => {
       const values = Object.fromEntries([...new FormData(issue)].map(([name, value]) => [name, value.trim()]));
-      draft = prepararEmision(session.address, values);
+      draft = { ...prepararEmision(session.address, values), firmada: null, intentos: new Set() };
       el('review-title').textContent = values.degree;
       el('review-recipient').textContent = 'Dirección del titular que se incluirá en la transacción: ' + values.recipient;
       const facts = [['Tipo', kindLabels[values.kind]], ['Programa', values.program], ['Fecha de emisión', values.date]];
@@ -355,17 +415,24 @@ function initIssuer() {
     issue.hidden = false;
     issue.elements.holder.focus();
   });
-  el('issue-confirm').addEventListener('click', () => run(async () => {
-    if (!draft) return;
-    await signAndSend(draft.transaction);
-    privateRecord = draft.record;
-    el('submitted-id').textContent = 'Pendiente de confirmación · ' + privateRecord.credential_id;
-    clearDraft();
-    view('records');
-    el('private-record').hidden = false;
-    el('private-title').focus();
-    await loadList();
-  }));
+  const confirmarEmision = el('issue-confirm');
+  confirmarEmision.addEventListener('click', async () => {
+    await run(async () => {
+      if (!draft) return;
+      const emision = draft;
+      const signal = activeRequest.signal;
+      const estado = await enviarEmision(emision);
+      signal.throwIfAborted();
+      privateRecord = emision.record;
+      el('submitted-id').textContent = estado + ' · ' + privateRecord.credential_id;
+      clearDraft();
+      view('records');
+      el('private-record').hidden = false;
+      el('private-title').focus();
+      await loadList();
+    });
+    if (draft && !activeRequest && !el('review').hidden) confirmarEmision.focus();
+  });
   el('download').addEventListener('click', () => {
     if (!privateRecord) return;
     const blob = new Blob([JSON.stringify(privateRecord, null, 2) + '\n'], { type: 'application/json' });

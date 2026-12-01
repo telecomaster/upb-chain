@@ -213,6 +213,8 @@ Flujos de trabajo y orden de dependencias:
   (5 emitidas, 1 revocada).
   - [x] El espacio emisor permite buscar las credenciales cargadas por título o ID y filtrar
     por estado, incluida la revocación pendiente. Los filtros se conservan al actualizar (#16).
+  - [x] Si se pierde la respuesta al emitir, el emisor puede recuperar el registro privado
+    cuando el nodo reconoce la transacción firmada de esa emisión (#30).
   - [x] El listado del emisor agrupa las emisiones y revocaciones pendientes por credencial
     en una pasada y conserva el orden y la vigencia del resumen.
     Una sola vista de la cadena reúne estado, altura y movimientos pendientes. El listado espera

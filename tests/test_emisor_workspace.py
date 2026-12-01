@@ -10,6 +10,14 @@ from tests.test_billetera import DIR, NODE, PRIV_RAW, RAIZ, necesita_node
 from tests.test_credentials_chain import _minar_api, _registrar, client, nodo  # noqa: F401
 
 
+@necesita_node
+def test_recuperacion_de_emision_tras_respuesta_perdida():
+    subprocess.run(
+        [NODE, "--test", "tests/js/emisor_recuperacion.mjs"],
+        cwd=RAIZ, check=True, timeout=30,
+    )
+
+
 def _firmar(**datos):
     javascript = """
 import { readFileSync } from 'node:fs';
