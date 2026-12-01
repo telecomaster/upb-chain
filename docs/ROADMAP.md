@@ -183,6 +183,8 @@ Flujos de trabajo y orden de dependencias:
     cadena. El veredicto y el aviso de revocación pendiente reflejan la misma vista.
   - [x] La consulta JSON completa comparte esa vista y espera el candado fuera del ciclo de la
     API. El estado, el ID de emisión y las confirmaciones corresponden a la misma lectura.
+  - [x] La página HTML del QR también consulta una vista coherente fuera del ciclo de la API.
+    Salud responde mientras espera y la página conserva el aviso de revocación pendiente.
 - [x] **P1-4 Revocación e historial en el dashboard.** Formularios y el guion de TAREAS 3.1
   (5 emitidas, 1 revocada).
   - [x] El listado del emisor agrupa las emisiones y revocaciones pendientes por credencial

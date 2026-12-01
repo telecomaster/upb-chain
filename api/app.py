@@ -1953,10 +1953,10 @@ async def verify_lookup(id: str | None = None):
 
 
 @router.get("/verify/{credential_id}", response_class=HTMLResponse)
-async def verify_page(credential_id: str, node: NodeState = Depends(get_node)):
+def verify_page(credential_id: str, node: NodeState = Depends(get_node)):
     """Página pública y móvil de verificación. No expone notas ni datos personales."""
     node.counters.inc("verificaciones_locales")
-    st = _estado_publico(node, credential_id)
+    st = _estado_verificacion(node, credential_id)
     cred = st.get("credential") or {}
     def filas(campos):
         return "".join(f"<dt>{html.escape(k)}</dt><dd>{html.escape(str(v))}</dd>"

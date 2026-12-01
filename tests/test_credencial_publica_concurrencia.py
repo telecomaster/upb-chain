@@ -52,8 +52,11 @@ async def credencial_con_revocacion_pendiente(tmp_path):
         nodo.blockchain.close()
 
 
-async def test_verificador_publico_no_bloquea_salud(credencial_con_revocacion_pendiente, monkeypatch):
+@pytest.mark.parametrize("html", [False, True], ids=["json", "html"])
+async def test_verificador_publico_no_bloquea_salud(credencial_con_revocacion_pendiente, monkeypatch, html):
     cliente, nodo, ruta, _ = credencial_con_revocacion_pendiente
+    if html:
+        ruta = "/verify/" + ruta.rsplit("/", 1)[1]
     referencia = await cliente.get(ruta)
     assert referencia.status_code == 200
 
@@ -92,8 +95,11 @@ async def test_verificador_publico_no_bloquea_salud(credencial_con_revocacion_pe
     assert respuesta.content == referencia.content
 
 
-async def test_verificador_publico_lee_revocacion_coherente(credencial_con_revocacion_pendiente, monkeypatch):
+@pytest.mark.parametrize("html", [False, True], ids=["json", "html"])
+async def test_verificador_publico_lee_revocacion_coherente(credencial_con_revocacion_pendiente, monkeypatch, html):
     cliente, nodo, ruta, tx_emision = credencial_con_revocacion_pendiente
+    if html:
+        ruta = "/verify/" + ruta.rsplit("/", 1)[1]
     cadena = nodo.blockchain
     inicio_contador = nodo.counters.get("verificaciones_locales")
     previo = await cliente.get(ruta)
@@ -122,8 +128,13 @@ async def test_verificador_publico_lee_revocacion_coherente(credencial_con_revoc
     posterior = await cliente.get(ruta)
 
     assert [r.status_code for r in (previo, intercalado, posterior)] == [200, 200, 200]
+    assert nodo.counters.get("verificaciones_locales") - inicio_contador == 3
+    if html:
+        assert "Revocación pendiente" in previo.text
+        assert "REVOCADA" in posterior.text
+        assert intercalado.content in (previo.content, posterior.content)
+        return
     antes, durante, despues = (r.json() for r in (previo, intercalado, posterior))
     assert antes == {"status": "CONFIRMED", "valid": True, "pending_revocation": True, "tx_id": tx_emision}
     assert despues == {"status": "REVOKED", "valid": False, "pending_revocation": False, "tx_id": tx_emision}
     assert durante in (antes, despues), f"Estado intercalado imposible: {durante}"
-    assert nodo.counters.get("verificaciones_locales") - inicio_contador == 3
