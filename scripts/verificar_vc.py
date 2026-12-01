@@ -12,7 +12,7 @@ Comprueba (contra el nodo indicado, que es la fuente de confianza):
    ``/.well-known/did.json`` y coincide con la llave pública que firmó la TX.
 2. Ancla: la TX está en el bloque, el hash del bloque se recalcula, la prueba Merkle
    enlaza la TX con la raíz y el payload en cadena coincide con la VC.
-3. Estado: la credencial no está revocada ni expirada.
+3. Estado: la credencial está vigente y sin una revocación pendiente.
 4. Divulgación (si la VC la trae): cada campo revelado pertenece a ``fields_root``.
 
 No verifica la firma ECDSA de la TX (se confía en que el nodo ya la validó al admitir
@@ -148,7 +148,10 @@ def verify_vc(vc: dict, fetch: Callable[[str], dict]) -> List[Chequeo]:
     # 3) estado vigente
     try:
         st = fetch(f"/credentials/verify/{cid}")
-        chk("estado vigente", st.get("valid") is True, st.get("status", "?"))
+        estado = st.get("status", "?")
+        revocacion_pendiente = st.get("pending_revocation") is True
+        detalle = f"{estado}, REVOCACIÓN PENDIENTE" if revocacion_pendiente else estado
+        chk("estado vigente", st.get("valid") is True and not revocacion_pendiente, detalle)
     except (urllib.error.URLError, OSError, ValueError) as e:
         chk("estado vigente", False, repr(e))
 

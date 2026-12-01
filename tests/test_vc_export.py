@@ -28,15 +28,19 @@ async def _confirmada(client, nodo):
     return emisor, estudiante, r.json()["credential_id"], r.json()["private_record"]
 
 
-async def _verificar(vc, client):
-    """verify_vc es síncrona: corre en un hilo y sus GET vuelven al bucle del test."""
+def _fetch_del_cliente(client):
+    """Devuelve una consulta síncrona que reenvía sus GET al bucle del cliente."""
     bucle = asyncio.get_running_loop()
 
     def fetch(ruta):
         r = asyncio.run_coroutine_threadsafe(client.get(ruta), bucle).result(timeout=30)
         r.raise_for_status()
         return r.json()
-    return await asyncio.to_thread(verificar_vc.verify_vc, vc, fetch)
+    return fetch
+
+
+async def _verificar(vc, client):
+    return await asyncio.to_thread(verificar_vc.verify_vc, vc, _fetch_del_cliente(client))
 
 
 def _fallos(res):
@@ -179,6 +183,45 @@ def test_cli_json_invalido_sin_traceback(tmp_path):
     assert r.returncode == 1
     assert "Traceback" not in err
     assert "no se pudo leer" in err
+
+
+@pytest.mark.asyncio
+async def test_cli_consulta_la_revocacion_vigente_del_mismo_archivo(client, nodo, tmp_path,
+                                                                  monkeypatch, capsys):
+    emisor, _, cid, registro = await _confirmada(client, nodo)
+    descarga = await client.post(f"/credentials/{cid}/vc/disclose",
+                                 json={"private_record": registro, "fields": ["grade"]})
+    assert descarga.status_code == 200
+    archivo = tmp_path / "credencial.json"
+    archivo.write_text(descarga.text, encoding="utf-8")
+    fetch = _fetch_del_cliente(client)
+    monkeypatch.setattr(verificar_vc, "fetch_http", lambda _: fetch)
+
+    async def verificar_archivo():
+        codigo = await asyncio.to_thread(verificar_vc.main, [str(archivo), str(client.base_url)])
+        salida = capsys.readouterr()
+        assert salida.err == ""
+        assert "[OK] prueba Merkle de la TX" in salida.out
+        assert "[OK] divulgación: campo grade" in salida.out
+        return codigo, salida.out
+
+    codigo, salida = await verificar_archivo()
+    assert codigo == 0
+    assert "[OK] estado vigente (CONFIRMED)" in salida
+    assert salida.splitlines()[-1] == "VC VÁLIDA"
+
+    revocacion = await _revocar(client, emisor, cid)
+    assert revocacion.status_code == 200
+    codigo, salida = await verificar_archivo()
+    assert "revocación pendiente" in salida.casefold()
+    assert codigo == 1
+    assert salida.splitlines()[-1] == "VC NO VÁLIDA"
+
+    await _minar_api(client)
+    codigo, salida = await verificar_archivo()
+    assert "[FALLA] estado vigente (REVOKED)" in salida
+    assert codigo == 1
+    assert salida.splitlines()[-1] == "VC NO VÁLIDA"
 
 
 async def test_aviso_al_arrancar_red_multinodo_sin_dominio(tmp_path, caplog):
