@@ -1821,7 +1821,7 @@ async def descargar_diploma(credential_id: str, node: NodeState = Depends(get_no
 @router.get("/credentials/{credential_id}/vc")
 async def credential_vc(credential_id: str, request: Request, node: NodeState = Depends(get_node)):
     """VC (alineada con VC 2.0 / Open Badges 3.0) sin ``proof`` propio y con el ancla en cadena."""
-    return _vc_de(node, request, credential_id)
+    return await asyncio.to_thread(_vc_de, node, request, credential_id)
 
 
 @router.post("/credentials/{credential_id}/vc/disclose")

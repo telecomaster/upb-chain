@@ -286,6 +286,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Consulta de prueba por transacción.** La búsqueda en SQLite corre fuera del ciclo
     de la API, que sigue atendiendo la ruta de salud mientras espera el índice.
 - [x] **P2-3** Credenciales como W3C Verifiable Credentials / Open Badges 3.0 con `did:web` para la UPB. Alineado con (no certificado ni validado contra esquemas oficiales); VC sin `proof` propio, ancla en cadena como evidencia; ver `docs/credenciales_vc.md`.
+  - [x] **Descarga de la credencial verificable.** La exportación de la VC ejecuta la lectura
+    de la cadena y de SQLite fuera del ciclo de la API. La ruta de salud responde durante la espera.
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
   - [x] **Detalle de transacción confirmada.** La consulta del índice de SQLite se ejecuta
     fuera del ciclo de la API. La ruta de salud sigue disponible durante la espera y el identificador
