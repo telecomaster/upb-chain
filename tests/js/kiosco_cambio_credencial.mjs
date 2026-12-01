@@ -18,6 +18,55 @@ function pendiente() {
   return { promesa, resolver };
 }
 
+function simularCamara(video) {
+  const solicitudes = [];
+  let permiso, deteccion;
+  video.hidden = true;
+  video.srcObject = null;
+  video.play = async () => {};
+  globalThis.window = globalThis;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { mediaDevices: {
+      async getUserMedia() {
+        const pista = { readyState: 'live', stop() { this.readyState = 'ended'; } };
+        const flujo = { getTracks: () => [pista] };
+        const solicitud = { pista, flujo };
+        solicitudes.push(solicitud);
+        const espera = permiso;
+        permiso = undefined;
+        if (espera) {
+          espera.inicio.resolver(solicitud);
+          await espera.fin.promesa;
+        }
+        return flujo;
+      },
+    } },
+  });
+  globalThis.BarcodeDetector = class {
+    async detect(video) {
+      const espera = deteccion;
+      deteccion = undefined;
+      if (!espera) return new Promise(() => {});
+      espera.inicio.resolver(video.srcObject);
+      return espera.fin.promesa;
+    }
+  };
+  return {
+    solicitudes,
+    diferirPermiso() {
+      const inicio = pendiente(), fin = pendiente();
+      permiso = { inicio, fin };
+      return { inicio: inicio.promesa, liberar: fin.resolver };
+    },
+    diferirDeteccion() {
+      const inicio = pendiente(), fin = pendiente();
+      deteccion = { inicio, fin };
+      return { inicio: inicio.promesa, leer: id => fin.resolver([{ rawValue: '/verify/' + id }]) };
+    },
+  };
+}
+
 function elemento() {
   const eventos = new Map();
   let texto = '', valor = '';
@@ -302,4 +351,66 @@ test('un fallo de la consulta de prueba informa el error y admite otro intento',
   assert.equal(kiosco.campo('pbft').textContent, '');
   assert.ok(!kiosco.solicitudes.includes(rutaAnclas(a.id)));
   await kiosco.ver(a.id);
+});
+
+test('verificar por ID detiene la cámara y descarta un código que todavía se estaba leyendo', async () => {
+  const kiosco = await preparar('manual-durante-deteccion');
+  const video = kiosco.campo('video');
+  const camara = simularCamara(video);
+  const lecturaAnterior = camara.diferirDeteccion();
+  kiosco.campo('btn-escanear').emitir('click');
+  await lecturaAnterior.inicio;
+  const [anterior] = camara.solicitudes;
+  assert.equal(video.hidden, false);
+  assert.equal(anterior.pista.readyState, 'live');
+
+  await kiosco.ver(a.id);
+  const cerradaAlVerificar = video.hidden && anterior.pista.readyState === 'ended';
+  lecturaAnterior.leer(b.id);
+  await siguienteTurno();
+  assert.deepEqual({
+    cerradaAlVerificar,
+    consultoQrTardio: kiosco.solicitudes.includes(ruta(b.id)),
+  }, { cerradaAlVerificar: true, consultoQrTardio: false });
+  assert.equal(kiosco.campo('id').value, a.id);
+  kiosco.comprobar(a.id);
+
+  const nueva = camara.diferirDeteccion();
+  kiosco.campo('btn-escanear').emitir('click');
+  const flujoNuevo = await nueva.inicio;
+  assert.notEqual(flujoNuevo, anterior.flujo);
+  nueva.leer(b.id);
+  await kiosco.esperar(() => kiosco.solicitudes.includes(rutaAnclas(b.id)), 'Prueba del nuevo escaneo');
+  kiosco.comprobar(b.id);
+  assert.equal(kiosco.campo('id').value, b.id);
+  assert.equal(camara.solicitudes[1].pista.readyState, 'ended');
+  assert.equal(video.hidden, true);
+});
+
+test('un permiso anterior no desplaza la cámara que se abrió en el nuevo escaneo', async () => {
+  const kiosco = await preparar('permiso-demorado');
+  const video = kiosco.campo('video');
+  const camara = simularCamara(video);
+  const permiso = camara.diferirPermiso();
+  kiosco.campo('btn-escanear').emitir('click');
+  const anterior = await permiso.inicio;
+  await kiosco.ver(a.id);
+  assert.equal(video.hidden, true);
+
+  const nueva = camara.diferirDeteccion();
+  kiosco.campo('btn-escanear').emitir('click');
+  const flujoNuevo = await nueva.inicio;
+  permiso.liberar();
+  await siguienteTurno();
+  assert.equal(anterior.pista.readyState, 'ended');
+  assert.equal(video.srcObject, flujoNuevo);
+  assert.equal(video.hidden, false);
+  assert.equal(camara.solicitudes[1].pista.readyState, 'live');
+  assert.equal(kiosco.campo('id').value, a.id);
+  kiosco.comprobar(a.id);
+
+  nueva.leer(b.id);
+  await kiosco.esperar(() => kiosco.solicitudes.includes(rutaAnclas(b.id)), 'Prueba del nuevo escaneo');
+  kiosco.comprobar(b.id);
+  assert.equal(kiosco.campo('id').value, b.id);
 });

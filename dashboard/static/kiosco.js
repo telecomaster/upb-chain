@@ -202,6 +202,7 @@ export function extraerId(texto) {
 const COLORES = { CONFIRMED: 'ok', PENDING: 'warn', REVOKED: 'mal', EXPIRED: 'mal', NOT_FOUND: 'nd' };
 let raizCampos = null;
 let consultaActiva;
+let escaneoActivo;
 let versionDivulgacion = 0;
 
 async function getJson(url, signal) {
@@ -303,25 +304,61 @@ async function verificar(id) {
   if (!signal.aborted) motivo.textContent = [motivo.textContent, textoAnclaje].filter(Boolean).join(' · ');
 }
 
+function detenerEscaneo() {
+  if (!escaneoActivo) return;
+  escaneoActivo.abort();
+  escaneoActivo = null;
+  const video = document.getElementById('video');
+  for (const pista of video.srcObject?.getTracks() || []) pista.stop();
+  video.srcObject = null;
+  video.hidden = true;
+}
+
+function verificarSeleccion(id) {
+  detenerEscaneo();
+  document.getElementById('aviso-cam').textContent = '';
+  document.getElementById('id').value = id;
+  verificar(id);
+}
+
 async function escanear() {
+  if (escaneoActivo) return;
   const video = document.getElementById('video');
   const aviso = document.getElementById('aviso-cam');
   if (!('BarcodeDetector' in window) || !navigator.mediaDevices) {
     aviso.textContent = 'Este dispositivo no puede leer QR desde el navegador: escriba el ID.';
     return;
   }
+  escaneoActivo = new AbortController();
+  const { signal } = escaneoActivo;
+  aviso.textContent = '';
   try {
     const flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    video.srcObject = flujo; video.hidden = false; await video.play();
+    // El permiso puede llegar después de una verificación manual.
+    if (signal.aborted) {
+      for (const pista of flujo.getTracks()) pista.stop();
+      return;
+    }
+    video.srcObject = flujo;
+    video.hidden = false;
+    await video.play();
+    if (signal.aborted) return;
     const det = new BarcodeDetector({ formats: ['qr_code'] });
-    const ciclo = async () => {
+    while (!signal.aborted) {
       const codigos = await det.detect(video).catch(() => []);
+      if (signal.aborted) return;
       const id = codigos.length ? extraerId(codigos[0].rawValue) : null;
-      if (id) { flujo.getTracks().forEach((t) => t.stop()); video.hidden = true; verificar(id); return; }
-      setTimeout(ciclo, 300);
-    };
-    ciclo();
-  } catch (e) { aviso.textContent = 'Cámara no disponible: ' + e.message; }
+      if (id) {
+        verificarSeleccion(id);
+        return;
+      }
+      await new Promise((continuar) => setTimeout(continuar, 300));
+    }
+  } catch (e) {
+    if (signal.aborted) return;
+    detenerEscaneo();
+    aviso.textContent = 'Cámara no disponible: ' + e.message;
+  }
 }
 
 async function cargarDivulgacion(selector) {
@@ -358,10 +395,10 @@ if (typeof document !== 'undefined') {
   document.getElementById('form-id').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const id = extraerId(document.getElementById('id').value);
-    if (id) verificar(id); else document.getElementById('aviso-cam').textContent = 'ID no válido.';
+    if (id) verificarSeleccion(id); else document.getElementById('aviso-cam').textContent = 'ID no válido.';
   });
   document.getElementById('btn-escanear').addEventListener('click', escanear);
   document.getElementById('archivo').addEventListener('change', (e) => cargarDivulgacion(e.target));
   const inicial = document.body.dataset.id;
-  if (inicial) { document.getElementById('id').value = inicial; verificar(inicial); }
+  if (inicial) verificarSeleccion(inicial);
 }

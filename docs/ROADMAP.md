@@ -140,6 +140,9 @@ Flujos de trabajo y orden de dependencias:
     veredicto anterior y descarta las respuestas pendientes. Una consulta vacía también retira el QR y el enlace.
   - [x] En una LAN por HTTP, el kiosco verifica la inclusión y las divulgaciones con SHA-256 aun
     en navegadores que reservan Web Crypto para contextos seguros.
+  - [x] Un ID válido enviado por teclado detiene el escaneo. La cámara se libera y una lectura
+    o un permiso tardíos conservan la consulta manual. Un escaneo nuevo actualiza el campo,
+    la URL y la prueba con el código leído.
   - [x] El kiosco distingue una credencial no encontrada de una emisión pendiente. El aviso
     sobre la prueba Merkle pendiente aparece cuando la emisión espera un bloque.
   - [x] Si falla la consulta de anclaje en Bitcoin, el kiosco lo indica y conserva el resultado
