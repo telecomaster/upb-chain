@@ -227,14 +227,10 @@ $('btn-abrir').onclick = () => protegido(async () => {
   const c = claveIngresada();
   const t = leer();
   if (!t) throw new Error('No hay billetera guardada en este navegador.');
-  let abierta;
-  try {
-    abierta = await descifrar(t, c);
-  } catch {
-    if (inicio !== versionApertura) return;
-    throw new Error('Contraseña incorrecta o datos dañados.');
-  }
-  if (inicio !== versionApertura) return;
+  const abierta = await descifrar(t, c).catch(() => null);
+  // Otra pestaña puede cambiar la copia guardada durante el descifrado.
+  if (inicio !== versionApertura || leer() !== t) return;
+  if (abierta === null) throw new Error('Contraseña incorrecta o datos dañados.');
   llave = abierta;
   mostrarCuenta();
   estado('Billetera abierta.');

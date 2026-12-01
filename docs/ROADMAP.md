@@ -225,6 +225,8 @@ Flujos de trabajo y orden de dependencias:
     a la billetera con cifrado. La copia guardada y la sesión activa se conservan.
   - [x] En la misma pestaña, guardar un reemplazo u olvidar la billetera invalida una apertura
     pendiente de la copia anterior e impide que reactive esa cuenta o cambie el mensaje de estado.
+  - [x] Si otra pestaña guarda un reemplazo mientras se descifra la copia anterior, la apertura
+    pendiente se descarta. Una apertura nueva usa la última copia cifrada guardada.
 - [x] **P2-2** Pruebas de inclusión Merkle (`GET /tx/{id}/proof`) y verificador liviano (`scripts/verificar_prueba.py`: en PoW comprueba los bits; en PBFT comprueba el certificado de commit, firmas de >= 2f+1 réplicas, y el conjunto de réplicas se toma del nodo salvo `--replicas`).
   - [x] **Reutilización del árbol Merkle.** Las consultas de prueba de una transacción y del
     anclaje de una credencial reutilizan los niveles del último bloque consultado por el nodo.
