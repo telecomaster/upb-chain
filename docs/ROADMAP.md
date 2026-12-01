@@ -163,6 +163,8 @@ Flujos de trabajo y orden de dependencias:
     las respuestas pendientes de verificación y divulgación.
 - [x] **P1-3 Verificación por QR.** `GET /credentials/{id}/qr` (PNG) apuntando a una página pública
   `http` de verificación (estado, bloque, confirmaciones, emisor). `qrcode` ya está en requirements.
+  - [x] La descarga del QR consulta el estado y codifica el PNG fuera del ciclo de la API.
+    Conserva la URL del verificador y la descarga durante la confirmación de una emisión.
   - [x] El veredicto, el QR y el enlace público del dashboard corresponden a la credencial
     seleccionada. Al emitir otra credencial o enviar una consulta vacía, el panel retira el
     veredicto anterior y descarta las respuestas pendientes. Una consulta vacía también retira el QR y el enlace.

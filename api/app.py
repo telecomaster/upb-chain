@@ -1908,16 +1908,21 @@ def _url_verificacion(node: NodeState, request: Request, credential_id: str) -> 
     return f"{base.rstrip('/')}/verify/{credential_id}"
 
 
-@router.get("/credentials/{credential_id}/qr")
-async def credential_qr(credential_id: str, request: Request, node: NodeState = Depends(get_node)):
-    """PNG con un QR que apunta a la página pública ``/verify/{id}``."""
-    if _estado_publico(node, credential_id)["status"] == "NOT_FOUND":
+def _qr_credencial(node: NodeState, request: Request, credential_id: str) -> Response:
+    """Comprueba el estado y codifica el PNG en el mismo trabajador."""
+    if _proyeccion_verificacion_publica(node, credential_id)["status"] == "NOT_FOUND":
         raise HTTPException(404, "Credencial no encontrada")
     import qrcode
     img = qrcode.make(_url_verificacion(node, request, credential_id))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return Response(content=buf.getvalue(), media_type="image/png")
+
+
+@router.get("/credentials/{credential_id}/qr")
+async def credential_qr(credential_id: str, request: Request, node: NodeState = Depends(get_node)):
+    """PNG con un QR que apunta a la página pública ``/verify/{id}``."""
+    return await asyncio.to_thread(_qr_credencial, node, request, credential_id)
 
 
 _TONO_VERIFICACION = {"CONFIRMED": "ok", "PENDING": "warn", "REVOKED": "fail",
