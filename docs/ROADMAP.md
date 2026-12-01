@@ -241,6 +241,9 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Analítica del panel.** El sondeo, la consulta manual y la descarga JSON comparten un
     informe en curso en la misma página. El gráfico y sus indicadores se actualizan juntos aunque
     una lectura anterior del detector termine tarde (#26).
+  - [x] **Credenciales vigentes en analítica.** El panel y la descarga cuentan las credenciales
+    confirmadas que siguen vigentes al generar el informe, según las reglas del verificador.
+    Las emisiones y revocaciones históricas se conservan (#33).
   - [x] **Concurrencia de entrenamiento.** `POST /ai/train` admite un ajuste por nodo y responde
     503 con `Retry-After: 1` si está ocupado. El ajuste y el guardado se ejecutan fuera del ciclo
     de la API. El nodo conserva el modelo anterior hasta guardar el nuevo y mantiene el contexto
