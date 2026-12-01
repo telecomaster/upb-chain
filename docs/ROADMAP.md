@@ -285,6 +285,9 @@ Flujos de trabajo y orden de dependencias:
     de la API, que sigue atendiendo la ruta de salud mientras espera el índice.
 - [x] **P2-3** Credenciales como W3C Verifiable Credentials / Open Badges 3.0 con `did:web` para la UPB. Alineado con (no certificado ni validado contra esquemas oficiales); VC sin `proof` propio, ancla en cadena como evidencia; ver `docs/credenciales_vc.md`.
 - [x] **P2-4** Índice de bloques y estado en SQLite (fin de recorridos O(altura) y reescrituras completas).
+  - [x] **Detalle de transacción confirmada.** La consulta del índice de SQLite se ejecuta
+    fuera del ciclo de la API. La ruta de salud sigue disponible durante la espera y el identificador
+    consultado se coteja con la rama canónica.
   - [x] **Paginación del explorador.** La consulta descendente selecciona solo la página
     pedida antes de invertir su orden y obtiene el total de la misma lista de bloques.
   - [x] **Reorganización confirmada y checkpoint del WAL.** Si falla el checkpoint de

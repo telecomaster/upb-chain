@@ -1111,7 +1111,7 @@ async def get_tx_proof(tx_id: str, node: NodeState = Depends(get_node)):
 
 @router.get("/transactions/{tx_id}")
 async def get_transaction(tx_id: str, node: NodeState = Depends(get_node)):
-    tx = node.blockchain.get_transaction(tx_id)
+    tx = await asyncio.to_thread(node.blockchain.get_transaction, tx_id)
     if not tx:
         raise HTTPException(404, "Transacción no encontrada")
     return tx
