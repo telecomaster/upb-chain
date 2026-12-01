@@ -6,6 +6,7 @@ transfer_activation_height (entero), p2p_tls ("on" u "off") y replicas. Indicar
 cuatro réplicas en el orden PBFT, cada una con id, url (http://127.0.0.1:puerto),
 address (127.0.0.1:puerto P2P) y public_key (hexadecimal). Preparar directorios
 de datos, identidades, llaves, dominios y puertos exclusivos para cada red.
+Con --secuencial, iniciar solo la red sin analítica y hacer el recambio al aviso.
 
 La latencia en milisegundos incluye la admisión y el sondeo hasta recibir las cuatro
 pruebas de inclusión. La métrica certificada exige además el cuórum PBFT válido.
@@ -14,6 +15,7 @@ La salida JSON agrega conteos y mediana/p95 por fase sin incluir el manifiesto.
 import argparse
 import asyncio
 from collections import Counter
+from contextlib import AsyncExitStack
 import json
 import math
 from pathlib import Path
@@ -432,8 +434,14 @@ async def _fase(http, manifiesto, primario, votos, intervalo, drenaje, analitica
     }
 
 
-async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, transport=None):
-    """Ejecuta dos fases aisladas y devuelve métricas agregadas."""
+async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, transport=None,
+                  between_phases=None):
+    """Ejecuta dos fases aisladas y devuelve métricas agregadas.
+
+    Con between_phases, la corrutina de recambio se espera tras completar la
+    primera fase y antes de comprobar la segunda. Puede rechazar el recambio
+    con BenchmarkError para conservar el resultado parcial.
+    """
     _exigir(type(votes) is int and 1 <= votes <= MAX_VOTOS, "Cantidad de votos fuera de rango")
     _exigir(type(interval) in (int, float) and 0.5 <= interval <= 2,
             "Intervalo entre votos fuera de rango")
@@ -445,20 +453,30 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
             "Las fases requieren despliegues desechables distintos")
     for campo in ("genesis_hash", "transfer_activation_height", "p2p_tls"):
         _exigir(base[campo] == carga[campo], "Las fases requieren parámetros equivalentes")
-    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, transport=transport,
-                                 headers={"Accept-Encoding": "identity"},
-                                 limits=httpx.Limits(max_connections=8)) as cliente:
-        try:
-            async with asyncio.timeout(2 * LIMITE_PREFLIGHT):
-                for manifiesto in (base, carga):
-                    await _preflight(_HTTP(cliente), manifiesto)
-        except TimeoutError:
-            raise BenchmarkError("Se agotó el plazo de comprobación inicial") from None
-        resultado = {"parametros": {"votos_por_fase": votes, "intervalo_s": interval,
-                                    "drenaje_s": drain, "sondeo_s": SONDEO,
-                                    "max_lecturas_por_fase": MAX_LECTURAS}}
+    resultado = {"parametros": {"votos_por_fase": votes, "intervalo_s": interval,
+                                "drenaje_s": drain, "sondeo_s": SONDEO,
+                                "max_lecturas_por_fase": MAX_LECTURAS}}
+    async with AsyncExitStack() as sesiones:
+        async def abrir_cliente():
+            return await sesiones.enter_async_context(httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, transport=transport,
+                headers={"Accept-Encoding": "identity"}, limits=httpx.Limits(max_connections=8)
+            ))
+
+        cliente = await abrir_cliente()
+        if between_phases is None:
+            try:
+                async with asyncio.timeout(2 * LIMITE_PREFLIGHT):
+                    for manifiesto in (base, carga):
+                        await _preflight(_HTTP(cliente), manifiesto)
+            except TimeoutError:
+                raise BenchmarkError("Se agotó el plazo de comprobación inicial") from None
         try:
             for fase, manifiesto in (("sin_analitica", base), ("con_analitica", carga)):
+                if fase == "con_analitica" and between_phases is not None:
+                    await sesiones.aclose()
+                    await between_phases()
+                    cliente = await abrir_cliente()
                 http = _HTTP(cliente)
                 try:
                     async with asyncio.timeout(LIMITE_PREFLIGHT):
@@ -475,8 +493,8 @@ async def measure(baseline, analytics, *, votes=2, interval=1.0, drain=5.0, tran
             if "sin_analitica" not in resultado:
                 raise
             resultado["motivo"] = str(error)
-        resultado["completo"] = resultado.get("con_analitica", {}).get("completo", False)
-        return resultado
+    resultado["completo"] = resultado.get("con_analitica", {}).get("completo", False)
+    return resultado
 
 
 def _leer_manifiesto(ruta):
@@ -486,6 +504,16 @@ def _leer_manifiesto(ruta):
     return json.loads(contenido)
 
 
+async def _confirmar_recambio():
+    print("Detenga la red sin analítica e inicie la red con analítica. "
+          "Escriba continuar para comprobar la segunda red.", file=sys.stderr, flush=True)
+    try:
+        respuesta = input()
+    except EOFError:
+        respuesta = ""
+    _exigir(respuesta.strip().lower() == "continuar", "No se confirmó el recambio de red")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("baseline", type=Path)
@@ -493,10 +521,17 @@ def main():
     parser.add_argument("--votes", type=int, default=2)
     parser.add_argument("--interval", type=float, default=1.0)
     parser.add_argument("--drain", type=float, default=5.0)
+    parser.add_argument("--secuencial", action="store_true",
+                        help="Espera el recambio manual de red entre fases")
     args = parser.parse_args()
+    if args.secuencial and not sys.stdin.isatty():
+        parser.error("--secuencial requiere una terminal interactiva")
     try:
         base, carga = map(_leer_manifiesto, (args.baseline, args.analytics))
-        informe = asyncio.run(measure(base, carga, votes=args.votes, interval=args.interval, drain=args.drain))
+        informe = asyncio.run(measure(
+            base, carga, votes=args.votes, interval=args.interval, drain=args.drain,
+            between_phases=_confirmar_recambio if args.secuencial else None,
+        ))
     except BenchmarkError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, ValueError):

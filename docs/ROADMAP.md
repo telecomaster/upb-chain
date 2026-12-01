@@ -40,6 +40,9 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     Comprueba identidad, membresía y topología antes de escribir. Registra mediana y p95
     hasta observar la prueba Merkle en las cuatro réplicas y exige un certificado PBFT válido.
     La medición sostenida en LAN requiere una red desechable y una ventana de release.
+  - [x] **Fases PBFT por turnos.** Con `--secuencial`, el arnés de loopback espera el recambio
+    de red en la terminal y comprueba la segunda fase justo antes de enviar votos. Si el
+    recambio se rechaza o falla la comprobación, el informe conserva los resultados de la primera.
   - [x] **Dependencias Python de Raspberry Pi OS Bookworm.** El instalador usa versiones y hashes
     fijados para ARM64 con CPython 3.11. La [guía de despliegue](despliegue_rpi.md#5-instalar-y-arrancar-las-réplicas-setup_rpish-una-vez-por-réplica)
     documenta el comando de actualización y la regeneración del archivo.

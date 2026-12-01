@@ -2,8 +2,10 @@
 
 import asyncio
 from contextlib import AsyncExitStack
+from io import StringIO
 import json
 import socket
+import sys
 
 import httpx
 import pytest
@@ -13,6 +15,7 @@ from blockchain.consensus.pbft import sign_message
 from blockchain.core.block import Block, BlockHeader, leaf_hash
 from blockchain.core.transaction import Transaction, TransactionType
 from blockchain.core.wallet import Wallet
+from scripts.experiments import latencia_pbft
 from scripts.experiments.latencia_pbft import BenchmarkError, measure
 from tests.helpers import make_app
 
@@ -214,6 +217,157 @@ async def test_fases_equivalentes_con_pruebas_y_certificados(fases):
     assert [b["transactions"][0]["payload"]["choice"] for b in fases[0].bloques[1:]] == [
         b["transactions"][0]["payload"]["choice"] for b in fases[1].bloques[1:]
     ]
+
+
+@pytest.mark.asyncio
+async def test_fases_secuenciales_con_una_red_disponible_a_la_vez(fases):
+    base, analitica = fases
+    red_activa = base
+    solicitudes = []
+    limite_base = None
+
+    def exigir_red_activa(request, fase, replica, valor):
+        if fase is not red_activa:
+            raise httpx.ConnectError("red detenida", request=request)
+        return valor
+
+    async def cambiar_red():
+        nonlocal red_activa, limite_base
+        assert len(base.bloques) == 2 and len(analitica.bloques) == 1
+        assert sum(r.url.path.endswith("/proof") for r in solicitudes) == 4
+        assert solicitudes[-1].url.path == "/blocks/1/certificate"
+        limite_base = len(solicitudes)
+        red_activa = None
+        await asyncio.sleep(0)
+        assert len(solicitudes) == limite_base
+        red_activa = analitica
+        analitica.vista = 1
+
+    resultado = await measure(base.manifiesto, analitica.manifiesto, votes=1,
+                              between_phases=cambiar_red,
+                              transport=transporte(fases, solicitudes, exigir_red_activa))
+    assert resultado["completo"], resultado
+    assert resultado["sin_analitica"]["certificadas"] == resultado["con_analitica"]["certificadas"] == 1
+    assert not resultado["sin_analitica"]["lecturas_analitica"]
+    assert resultado["con_analitica"]["lecturas_analitica"] == {"200": 2}
+    assert limite_base is not None
+    assert all(r.url.port < 22000 for r in solicitudes[:limite_base])
+    assert all(r.url.port >= 22000 for r in solicitudes[limite_base:])
+
+    primer_post_analitica = next(i for i, request in enumerate(solicitudes)
+                                if request.method == "POST" and request.url.port >= 22000)
+    comprobaciones = {(r.url.port, r.url.path) for r in solicitudes[limite_base:primer_post_analitica]
+                      if r.method == "GET"}
+    rutas = ("/health", "/transactions/pending", "/consensus", "/network", "/blocks/0")
+    assert {(puerto, ruta) for puerto in range(22000, 22004) for ruta in rutas} <= comprobaciones
+    assert (22001, "/openapi.json") in comprobaciones
+    assert solicitudes[primer_post_analitica].url.port == 22001
+
+
+@pytest.mark.asyncio
+async def test_fase_secuencial_incompleta_no_cambia_de_red(fases, monkeypatch):
+    base, analitica = fases
+    solicitudes = []
+    monkeypatch.setattr(base, "admitir", lambda cuerpo: httpx.Response(429))
+
+    async def cambiar_red():
+        pytest.fail("Se pidió iniciar la segunda fase sin terminar la primera")
+
+    resultado = await measure(base.manifiesto, analitica.manifiesto, votes=1,
+                              between_phases=cambiar_red, transport=transporte(fases, solicitudes))
+    assert not resultado["completo"] and "con_analitica" not in resultado
+    assert resultado["sin_analitica"]["rechazadas"] == 1
+    assert solicitudes and all(r.url.port < 22000 for r in solicitudes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cambio_rechazado", [False, True], ids=["preflight-falla", "cambio-rechazado"])
+async def test_fases_secuenciales_conservan_primera_fase_si_no_pueden_iniciar_segunda(fases, cambio_rechazado):
+    base, analitica = fases
+    solicitudes = []
+    red_cambiada = False
+
+    def informar_pendientes(request, fase, replica, valor):
+        if fase is analitica and request.url.path == "/transactions/pending":
+            assert red_cambiada
+            return {"transactions": [{"tx_id": "pendiente"}]}
+        return valor
+
+    async def cambiar_red():
+        nonlocal red_cambiada
+        if cambio_rechazado:
+            raise BenchmarkError("Cambio cancelado")
+        red_cambiada = True
+
+    resultado = await measure(base.manifiesto, analitica.manifiesto, votes=1,
+                              between_phases=cambiar_red,
+                              transport=transporte(fases, solicitudes, informar_pendientes))
+    assert not resultado["completo"] and "con_analitica" not in resultado
+    assert resultado["sin_analitica"]["certificadas"] == 1
+    assert resultado["motivo"] == ("Cambio cancelado" if cambio_rechazado
+                                   else "La red ya contiene transacciones pendientes")
+    assert not any(r.method == "POST" and r.url.port >= 22000 for r in solicitudes)
+    assert any(r.url.port >= 22000 for r in solicitudes) is not cambio_rechazado
+
+
+@pytest.mark.asyncio
+async def test_fases_secuenciales_validan_la_configuracion_de_ambas_antes_de_abrir_la_primera(fases):
+    base, analitica = fases
+    analitica.manifiesto["replicas"][3]["public_key"] = base.llaves[0].public_key_hex
+    solicitudes = []
+
+    async def cambiar_red():
+        pytest.fail("Se pidió cambiar la red con identidades no aisladas")
+
+    with pytest.raises(BenchmarkError, match="despliegues desechables distintos"):
+        await measure(base.manifiesto, analitica.manifiesto, votes=1,
+                      between_phases=cambiar_red, transport=transporte(fases, solicitudes))
+    assert not solicitudes
+
+
+def test_cli_secuencial_requiere_terminal_antes_de_leer_manifiestos(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["latencia_pbft.py", "ausente-a.json", "ausente-b.json", "--secuencial"])
+    monkeypatch.setattr(sys, "stdin", StringIO())
+
+    with pytest.raises(SystemExit) as salida:
+        latencia_pbft.main()
+
+    assert salida.value.code == 2
+    assert "--secuencial requiere una terminal interactiva" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("respuesta,salida", [
+    ("  CONTINUAR\n", 0), ("no\n", 1), ("", 1),
+], ids=["confirmacion", "rechazo", "fin-de-entrada"])
+def test_cli_secuencial_publica_informe_segun_confirmacion(fases, tmp_path, monkeypatch, capsys, respuesta, salida):
+    rutas = [tmp_path / f"{nombre}.json" for nombre in ("base", "analitica")]
+    for ruta, fase in zip(rutas, fases, strict=True):
+        ruta.write_text(json.dumps(fase.manifiesto), encoding="utf-8")
+    solicitudes = []
+
+    class Terminal(StringIO):
+        def isatty(self):
+            return True
+
+    async def medir_con_transporte(*args, **kwargs):
+        return await measure(*args, **kwargs, transport=transporte(fases, solicitudes))
+
+    monkeypatch.setattr(sys, "argv", ["latencia_pbft.py", *map(str, rutas), "--secuencial", "--votes=1"])
+    monkeypatch.setattr(sys, "stdin", Terminal(respuesta))
+    monkeypatch.setattr(latencia_pbft, "measure", medir_con_transporte)
+
+    assert latencia_pbft.main() == salida
+    capturado = capsys.readouterr()
+    assert "Escriba continuar" in capturado.err
+    resultado = json.loads(capturado.out)
+    assert resultado["completo"] is (salida == 0)
+    assert resultado["sin_analitica"]["certificadas"] == 1
+    if salida == 0:
+        assert resultado["con_analitica"]["certificadas"] == 1
+    else:
+        assert "con_analitica" not in resultado
+        assert resultado["motivo"] == "No se confirmó el recambio de red"
+        assert all(r.url.port < 22000 for r in solicitudes)
 
 
 @pytest.mark.asyncio
