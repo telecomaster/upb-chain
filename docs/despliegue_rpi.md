@@ -378,3 +378,34 @@ y `/laboratorio/panel` conserva la telemetría y los ejercicios de la red docent
 Después de aplicar la configuración, comprobar la salud de las réplicas, una consulta
 manual en el proxy y que `/emisor`, `/laboratorio` y los endpoints de administración
 respondan 404 desde ese proxy.
+
+### Explorador interno
+
+Sirve el explorador desde `http://127.0.0.1:8180/static/explorador.html` y usa la
+réplica académica PBFT en `127.0.0.1:8100`. Mantenerlo en loopback. Para consultarlo
+desde la laptop, usar la URL privada de Tailscale Serve si ya está configurada o abrir un túnel SSH con `ssh -L 8180:127.0.0.1:8180 USUARIO@IP_PI`.
+El verificador público conserva su propio origen.
+
+Desde una copia local de confianza en la Pi, identificar el hash completo del commit de la
+réplica que sirve la página y los recursos estáticos. Instalar el proxy y la unidad
+systemd de ese mismo commit. El instalador lee los archivos de Git y registra el hash
+tras arrancar el servicio.
+
+```bash
+sudo python3 scripts/instalar_explorador.py "$REVISION"
+systemctl is-active upbchain-explorador.service
+curl -fsS http://127.0.0.1:8180/static/explorador.html >/dev/null
+curl -fsS http://127.0.0.1:8180/stats
+curl -sS -D - -o /dev/null "http://127.0.0.1:8180/verify?id=$ID_CREDENCIAL"
+```
+
+La última consulta debe devolver `303` y la ruta `/verify/<id>` en `Location`.
+Abrir la página por el acceso privado y comprobar que aparecen los bloques y se abre el detalle.
+Si el nodo responde en otro puerto o el perfil web de la réplica no sirve los recursos
+del explorador, corregir el despliegue antes de habilitar el acceso.
+
+Antes de actualizar, conservar la revisión que pasó estas comprobaciones
+(`cat /usr/local/lib/upbchain/explorador-revision`). Repetir la instalación con el hash
+anterior para revertir el proxy y la unidad, y repetir las comprobaciones. Mantener
+alineada la revisión de los recursos que sirve la réplica. La reversión del explorador
+no requiere restaurar datos de la cadena ni reiniciar las otras réplicas.

@@ -1,0 +1,15 @@
+[Unit]
+Description=Explorador de solo lectura de UPB-Chain
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/upbchain/explorador_proxy.py
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

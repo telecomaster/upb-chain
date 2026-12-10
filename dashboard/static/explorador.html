@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Explorador de UPB-Chain</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #e8eefb; background: #0b1326; }
+    body { margin: 0; }
+    header { background: #102044; border-bottom: 1px solid #385078; }
+    nav, main { max-width: 1100px; margin: auto; padding: 1.25rem; }
+    nav { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    nav img { width: 104px; }
+    nav a { margin-left: auto; }
+    a { color: #9ec5ff; }
+    button { font: inherit; cursor: pointer; }
+    h1 { font-size: clamp(1.8rem, 5vw, 2.65rem); margin: 1rem 0 .35rem; }
+    h2 { margin: 2rem 0 .8rem; }
+    p { color: #b8c8e3; }
+    #estado { min-height: 1.5rem; margin-top: .4rem; }
+    .resumen, .nodos { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: .8rem; }
+    .tarjeta, .tabla, #detalle { border: 1px solid #2c4164; background: #13213b; border-radius: 10px; padding: 1rem; }
+    .resumen strong { display: block; color: #efd590; font-size: 1.45rem; margin-top: .25rem; }
+    .tarjeta p { margin: .35rem 0 0; }
+    .activo { color: #91e6b4; }
+    .inactivo { color: #ffaeaa; }
+    .tabla { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: .7rem .55rem; border-bottom: 1px solid #2c4164; white-space: nowrap; }
+    tbody tr:last-child td { border-bottom: 0; }
+    td button { color: #9ec5ff; background: transparent; border: 0; padding: 0; text-decoration: underline; }
+    code { overflow-wrap: anywhere; }
+    #detalle { margin-top: .8rem; }
+    #detalle ul { padding-left: 1.2rem; }
+    #detalle li { margin-bottom: .7rem; }
+  </style>
+</head>
+<body>
+  <header><nav aria-label="UPB-Chain">
+    <img src="/static/upb-marca-blanca.avif" alt="Universidad Privada Boliviana">
+    <strong>UPB-Chain</strong>
+    <a href="/">Verificador de credenciales</a>
+  </nav></header>
+  <main>
+    <h1>Explorador de la cadena</h1>
+    <p id="estado" role="status">Conectando con el nodo…</p>
+    <div class="resumen" aria-label="Estado del consenso">
+      <div class="tarjeta">Altura confirmada<strong id="altura">—</strong></div>
+      <div class="tarjeta">Nodos conectados<strong id="conectados">—</strong></div>
+      <div class="tarjeta">Primario PBFT<strong id="primario">—</strong></div>
+      <div class="tarjeta">Quórum PBFT<strong id="quorum">—</strong></div>
+    </div>
+    <h2>Réplicas</h2>
+    <div class="nodos" id="nodos"></div>
+    <h2>Bloques recientes</h2>
+    <div class="tabla">
+      <table>
+        <thead><tr><th scope="col">Bloque</th><th scope="col">Productor</th><th scope="col">Hash</th><th scope="col">Transacciones</th><th scope="col">Fecha</th></tr></thead>
+        <tbody id="bloques"><tr><td colspan="5">Cargando bloques…</td></tr></tbody>
+      </table>
+    </div>
+    <section id="detalle" aria-label="Detalle del bloque" aria-live="polite" hidden></section>
+  </main>
+  <script>
+    const porId = id => document.getElementById(id);
+    const fecha = new Intl.DateTimeFormat('es-BO', {dateStyle: 'medium', timeStyle: 'medium'});
+    let hashes = '';
+    let bloqueActivo = null;
+
+    function texto(etiqueta, contenido) {
+      const elemento = document.createElement(etiqueta);
+      elemento.textContent = contenido;
+      return elemento;
+    }
+
+    function enlace(ruta, titulo) {
+      const elemento = texto('a', titulo);
+      elemento.href = ruta;
+      return elemento;
+    }
+
+    async function api(ruta) {
+      const respuesta = await fetch(ruta, {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+      if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+      return respuesta.json();
+    }
+
+    function mostrarNodos({chain, network, pbft}) {
+      const pares = new Map(network.peers.map(par => [par.node_id, par]));
+      const tarjetas = pbft.replicas.map(replica => {
+        const local = replica.id === network.node_id;
+        const par = pares.get(replica.id);
+        const activo = local || par?.is_active;
+        const tarjeta = document.createElement('article');
+        tarjeta.className = 'tarjeta';
+        const estado = texto('p', activo ? '● Conectado' : '● Desconectado');
+        estado.className = activo ? 'activo' : 'inactivo';
+        const altura = local ? chain.height : par?.height;
+        tarjeta.append(texto('strong', replica.id), estado, texto('p', replica.address),
+          texto('p', activo && altura != null ? `Altura ${altura}` : 'Altura sin confirmar'));
+        return tarjeta;
+      });
+      porId('nodos').replaceChildren(...tarjetas);
+      porId('altura').textContent = chain.height;
+      porId('conectados').textContent = `${tarjetas.filter(t => t.querySelector('.activo')).length} / ${tarjetas.length}`;
+      porId('primario').textContent = pbft.primary ?? '—';
+      porId('quorum').textContent = pbft.quorum ?? '—';
+    }
+
+    function mostrarBloques(bloques) {
+      const versiones = bloques.map(b => b.hash).join(',');
+      if (versiones === hashes) return;
+      hashes = versiones;
+      porId('bloques').replaceChildren(...bloques.map(({header, hash, transactions}) => {
+        const fila = document.createElement('tr');
+        const celda = document.createElement('td');
+        const boton = texto('button', `#${header.index}`);
+        boton.type = 'button';
+        boton.addEventListener('click', () => mostrarDetalle(header.index));
+        celda.append(boton);
+        const huella = texto('td', hash.slice(0, 16) + '…');
+        huella.title = hash;
+        fila.append(celda, texto('td', header.node_id), huella,
+          texto('td', transactions.length), texto('td', fecha.format(header.timestamp * 1000)));
+        return fila;
+      }));
+    }
+
+    async function mostrarDetalle(indice) {
+      bloqueActivo = indice;
+      const panel = porId('detalle');
+      panel.hidden = false;
+      panel.textContent = `Cargando bloque #${indice}…`;
+      try {
+        const bloque = await api(`/blocks/${indice}`);
+        if (bloqueActivo !== indice) return;
+        const lista = document.createElement('ul');
+        for (const tx of bloque.transactions) {
+          const item = texto('li', [tx.type, tx.payload?.label].filter(Boolean).join(' · '));
+          if (tx.tx_id) item.append(' · ', enlace(`/tx/${encodeURIComponent(tx.tx_id)}/proof`, 'Prueba de inclusión'));
+          lista.append(item);
+        }
+        panel.replaceChildren(texto('h3', `Bloque #${indice}`), texto('code', bloque.hash), lista,
+          enlace(`/blocks/${indice}`, 'Datos del bloque'));
+        if (indice > 0) panel.append(' · ', enlace(`/blocks/${indice}/certificate`, 'Certificado PBFT'));
+      } catch {
+        if (bloqueActivo === indice) panel.textContent = 'No se pudo cargar el bloque. Vuelve a seleccionarlo.';
+      }
+    }
+
+    async function actualizar() {
+      const estado = porId('estado');
+      try {
+        const [datos, pagina] = await Promise.all([api('/stats'), api('/blocks?size=20&order=desc')]);
+        mostrarNodos(datos);
+        mostrarBloques(pagina.blocks);
+        estado.className = 'activo';
+        estado.textContent = `● En vivo desde ${datos.network.node_id} · ${fecha.format(new Date())}`;
+      } catch {
+        estado.className = 'inactivo';
+        estado.textContent = 'Sin actualización del nodo. Los bloques visibles son los de la última lectura.';
+        porId('nodos').replaceChildren();
+        for (const id of ['altura', 'conectados', 'primario', 'quorum']) porId(id).textContent = '—';
+      } finally {
+        setTimeout(actualizar, 5000);
+      }
+    }
+
+    actualizar();
+  </script>
+</body>
+</html>
