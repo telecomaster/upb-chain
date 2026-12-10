@@ -155,6 +155,8 @@ def _verificar_prueba_cli(c, tx_id, red, capsys):
     import sys
     from pathlib import Path
     import httpx
+    from deploy.explorador_proxy import RUTAS
+
     ruta = Path(__file__).resolve().parent.parent / "scripts" / "verificar_prueba.py"
     spec = importlib.util.spec_from_file_location("verificar_prueba_cli", ruta)
     mod = importlib.util.module_from_spec(spec)
@@ -168,10 +170,28 @@ def _verificar_prueba_cli(c, tx_id, red, capsys):
         salida = capsys.readouterr().out
         assert "certificado PBFT" in salida and "no aplica (PBFT)" in salida
         assert "prueba de trabajo correcta" not in salida and "informado por el propio nodo" in salida
-        # Con la lista de réplicas dada por otra vía (--replicas) también valida...
+        # El explorador privado devuelve un 404 HTML fuera de sus rutas públicas.
+        consultas = []
+
+        def consultar_explorador(url, timeout=None):
+            ruta = url.removeprefix("http://nodo")
+            consultas.append(ruta)
+            if not RUTAS.fullmatch(ruta):
+                return httpx.Response(404, text="<html><title>Not Found</title></html>",
+                                      headers={"Content-Type": "text/html"})
+            return c.get(ruta)
+
+        httpx.get = consultar_explorador
         sys.argv = ["verificar_prueba.py", tx_id, "--base-url", "http://nodo", "--replicas", str(red.lista)]
         assert mod.main() == 0 and "del archivo" in capsys.readouterr().out
+        assert consultas == [f"/tx/{tx_id}/proof", "/blocks/1", "/blocks/1/certificate"]
+        # Un intermediario puede responder con una prueba válida de otra transacción.
+        otro_tx_id = "0" * 64
+        httpx.get = lambda url, timeout=None: consultar_explorador(url.replace(otro_tx_id, tx_id))
+        sys.argv = ["verificar_prueba.py", otro_tx_id, "--base-url", "http://nodo", "--replicas", str(red.lista)]
+        assert mod.main() == 1 and "transacción solicitada" in capsys.readouterr().out
         # ... y con una lista ajena el certificado se rechaza.
+        httpx.get = consultar_explorador
         ajena = red.lista.with_name("ajena.json")
         ajena.write_text(json.dumps({"replicas": [
             {"id": rid, "public_key": Wallet.generate().public_key_hex} for rid in red.ids]}), encoding="utf-8")

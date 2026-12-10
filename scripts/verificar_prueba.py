@@ -161,9 +161,13 @@ def main() -> int:
         print(f"SIN PRUEBA: {r.json().get('detail', r.text)}")
         return 2
     p = r.json()
+    if p.get("tx_id") != a.tx_id:
+        print("INVÁLIDA: la prueba no corresponde a la transacción solicitada.")
+        return 1
     bloque = httpx.get(f"{base}/blocks/{p['block_index']}", timeout=15).json()
-    cons = httpx.get(f"{base}/consensus", timeout=15).json()
-    pbft = cons.get("mode") == "pbft" or bloque["header"]["difficulty"] == 0
+    # Con una lista de confianza se exige PBFT sin consultar el modo que anuncia el nodo.
+    cons = {} if a.replicas else httpx.get(f"{base}/consensus", timeout=15).json()
+    pbft = bool(a.replicas) or cons.get("mode") == "pbft" or bloque["header"]["difficulty"] == 0
     fallos = verificar(p, bloque, pbft=pbft)
     cert_txt = ""
     if pbft:
