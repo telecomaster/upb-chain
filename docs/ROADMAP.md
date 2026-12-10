@@ -50,6 +50,9 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
     privadas anunciadas y conserva todos los destinos HTTP en loopback.
     - [x] En dos redes desechables se certificaron 32 votos por fase en LAN, con y sin analítica (#4).
       El [informe de hardware](benchmark_hardware.md) recoge carga, duración, mediana, p95 y respuestas HTTP.
+    - [x] Se repitió la carga en las dos Raspberry Pi con P2P por mTLS y 32 votos por fase.
+      El [informe del ensayo #47](mediciones/2026-12-10-carga-concurrente-47.md) incluye el presupuesto
+      de 2,5 s, el p95 observado y las respuestas de sobrecarga de analítica.
     - [x] El ensayo verifica la carga de analítica cuando una tanda sigue activa al llegar el siguiente voto. La prueba HTTP exige confirmación certificada de todos los votos en ambas fases (#13).
     - [x] Antes de medir, la prueba de ocho servidores reintenta las lecturas transitorias de
       `/network` dentro del plazo común de 12 segundos y exige tres pares por réplica (#25).

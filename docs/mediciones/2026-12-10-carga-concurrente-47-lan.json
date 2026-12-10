@@ -1,0 +1,99 @@
+{
+  "fecha": "2026-12-10",
+  "revision": "7305992",
+  "modelo": "Raspberry Pi 5 Model B Rev 1.1",
+  "equipos": 2,
+  "replicas_por_equipo": 2,
+  "p2p": "LAN con mTLS",
+  "salud_academica": {
+    "salud_antes": {
+      "consultadas": 4,
+      "ok": 4,
+      "alturas": [
+        4
+      ]
+    },
+    "salud_durante_base": {
+      "consultadas": 4,
+      "ok": 4,
+      "alturas": [
+        4
+      ]
+    },
+    "salud_durante_analitica": {
+      "consultadas": 4,
+      "ok": 4,
+      "alturas": [
+        4
+      ]
+    },
+    "salud_despues": {
+      "consultadas": 4,
+      "ok": 4,
+      "alturas": [
+        4
+      ]
+    }
+  },
+  "presupuesto_p95_ms": 2500,
+  "cumple_presupuesto": true,
+  "medicion": {
+    "parametros": {
+      "votos_por_fase": 32,
+      "intervalo_s": 1.5,
+      "drenaje_s": 10,
+      "sondeo_s": 0.5,
+      "max_lecturas_por_fase": 1600
+    },
+    "sin_analitica": {
+      "completo": true,
+      "motivo": null,
+      "duracion_s": 47.137,
+      "programadas": 32,
+      "omitidas": 0,
+      "intentadas": 32,
+      "admitidas": 32,
+      "ambiguas": 0,
+      "rechazadas": 0,
+      "observadas": 32,
+      "certificadas": 32,
+      "latencia_ms": {
+        "mediana": 768.618,
+        "p95": 1072.237
+      },
+      "latencia_observada_ms": {
+        "mediana": 768.618,
+        "p95": 1072.237
+      },
+      "lecturas_analitica": {},
+      "lecturas_http": 677
+    },
+    "con_analitica": {
+      "completo": true,
+      "motivo": null,
+      "duracion_s": 46.926,
+      "programadas": 32,
+      "omitidas": 0,
+      "intentadas": 32,
+      "admitidas": 32,
+      "ambiguas": 0,
+      "rechazadas": 0,
+      "observadas": 32,
+      "certificadas": 32,
+      "latencia_ms": {
+        "mediana": 709.182,
+        "p95": 2047.396
+      },
+      "latencia_observada_ms": {
+        "mediana": 709.182,
+        "p95": 2047.396
+      },
+      "lecturas_analitica": {
+        "200": 59,
+        "503": 5
+      },
+      "lecturas_http": 733
+    },
+    "completo": true
+  }
+}
