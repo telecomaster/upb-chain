@@ -360,24 +360,76 @@ En el nodo académico, usar `WEB_PROFILE=academica` y mantener FastAPI en loopba
 El espacio emisor está en `/emisor` y la billetera en `/billetera`. El espacio emisor
 requiere una conexión local y firma con la billetera del emisor en el navegador.
 
-Publicar la [lista de rutas del verificador](../deploy/nginx/verificador.conf) en un
-sitio independiente que apunte al API de la red emisora. Ajustar la escucha y el
-destino del ejemplo y validar con `nginx -t`. En un dominio público, habilitar HTTPS
-con un certificado para ese dominio. El proxy sirve solo los resultados de verificación,
-la consulta manual y sus dos recursos estáticos. El sitio de Open Badges, si se usa,
-mantiene su [configuración propia](emisor_openbadge.md).
-
-En las réplicas emisoras, configurar `VERIFIER_BASE_URL` con el origen accesible del
-verificador para que los QR nuevos lo abran directamente. Los QR ya emitidos conservan
-su URL original. `PUBLIC_BASE_URL` y `DID_WEB_DOMAIN` siguen administrando las URLs
-de interoperabilidad, por lo que se conservan al cambiar de interfaz.
+Para publicar el verificador, seguir el [procedimiento de activación](#activar-el-verificador-público).
+El sitio de Open Badges mantiene su [configuración propia](emisor_openbadge.md).
 
 En la red docente independiente, usar `WEB_PROFILE=laboratorio`, con su propio
 `DATA_DIR`, configuración P2P y datos de práctica. La raíz abre `/laboratorio`,
 y `/laboratorio/panel` conserva la telemetría y los ejercicios de la red docente.
-Después de aplicar la configuración, comprobar la salud de las réplicas, una consulta
-manual en el proxy y que `/emisor`, `/laboratorio` y los endpoints de administración
-respondan 404 desde ese proxy.
+
+### Activar el verificador público
+
+1. Confirmar con la UPB el dominio, el responsable de DNS y de la renovación del
+   certificado, y la réplica académica que atenderá las consultas. Identificar los
+   orígenes grabados en QR ya entregados y acordar cómo conservar su acceso. Guardar
+   la configuración vigente de Nginx, los registros DNS que se cambiarán y los valores
+   actuales de `VERIFIER_BASE_URL` de cada réplica.
+2. Adaptar la [plantilla de Nginx](../deploy/nginx/verificador.conf) para el dominio
+   aprobado. Si Nginx termina HTTPS, configurar `listen 443 ssl`, `server_name`, la
+   cadena del certificado y su llave. Si HTTPS termina en un proxy institucional,
+   configurar allí el certificado y mantener privada la escucha del verificador.
+   Apuntar las rutas al puerto interno de la réplica académica y mantener FastAPI en
+   loopback. Conservar la lista de rutas de la plantilla, el límite a `GET` y `HEAD`
+   y `Cache-Control: no-store`.
+3. Ejecutar `sudo nginx -t` y, si pasa, `sudo systemctl reload nginx`. En el punto
+   que termina HTTPS, comprobar el sitio con el nombre aprobado antes de dirigirle el
+   DNS público. Tras aplicar el cambio de DNS, realizar las comprobaciones de abajo
+   desde fuera de la LAN antes de generar QR nuevos con ese origen.
+4. Fijar `VERIFIER_BASE_URL=https://DOMINIO_APROBADO` en cada `nodes/node_N.env`.
+   Reiniciar una réplica por vez con `sudo systemctl restart upbchain-node_N`.
+   Comprobar su `/health` y el retorno de sus pares antes de pasar a la siguiente.
+   Los enlaces de interoperabilidad siguen configurados con `PUBLIC_BASE_URL` y
+   `DID_WEB_DOMAIN`. Generar un QR de prueba tras el cambio y escanearlo desde fuera
+   de la LAN.
+
+#### Comprobación desde fuera de la LAN
+
+- Abrir el dominio aprobado con un navegador usando una conexión externa. Comprobar
+  que HTTPS valida la cadena y el nombre del certificado. Introducir el ID de un diploma
+  de prueba autorizado en `/verify` y comprobar que la consulta redirige a `/verify/ID`.
+  El QR nuevo debe abrir la misma página. Verificar el veredicto y comprobar que la
+  página omite el nombre y la nota del titular.
+- Consultar `GET /credentials/verify/ID`. Debe devolver solo `status`, `valid`,
+  `pending_revocation` y `tx_id` con `Cache-Control: no-store`. Desde la raíz del
+  repositorio y con el entorno virtual activo, comprobar el diploma descargado con
+  la dirección del emisor obtenida por un canal institucional.
+
+  ```bash
+  python -m scripts.verificar_diploma diploma.json --emisor DIRECCION_EMISOR --nodo https://DOMINIO_APROBADO
+  ```
+
+  La CLI muestra `VERIFICADA` en `firma` y `CONFIRMED` en `estado` para un diploma
+  vigente, con código de salida 0. Si se usa un diploma de prueba autorizado ya
+  revocado, el estado esperado es `REVOKED` y el código de salida es 1.
+- Comprobar que `/emisor`, `/billetera`, `/laboratorio`, `/kiosco`, `/docs` y
+  `/health` responden 404 en el dominio público. Un `POST` a `/verify` debe
+  responder 405. La salud de las réplicas se comprueba por la red interna.
+
+#### QR entregados y reversión
+
+El QR conserva el origen que llevaba cuando se generó. Probar una muestra de cada
+origen anterior. Si ese origen sigue bajo control institucional, mantener allí el
+verificador o redirigir las rutas de verificación al destino acordado conservando el
+ID. Si un QR apunta a un origen interno o retirado que el destinatario no puede
+alcanzar, volver a generar y entregar el QR.
+
+Si falla HTTPS, la verificación del diploma o el aislamiento de rutas, restablecer el
+sitio anterior. Restaurar los registros DNS modificados y la configuración de Nginx.
+Ejecutar `sudo nginx -t` antes de recargar. Si ya se cambió `VERIFIER_BASE_URL`,
+restaurar los valores anteriores y reiniciar las réplicas una por vez. Volver a
+verificar desde fuera de la LAN y revisar la salud de las réplicas por la red interna.
+Si se entregaron QR durante el corte, mantener accesible también ese origen aprobado
+o reemplazar esos QR.
 
 ### Explorador interno
 
