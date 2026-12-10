@@ -1,0 +1,27 @@
+[Unit]
+Description=Verificador de solo lectura de UPB-Chain Docencia
+After=local-fs.target
+ConditionPathExists=/var/lib/upbchain-docencia/chain.db
+ConditionPathExists=/var/lib/upbchain-docencia/docencia.json
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=upb-docencia
+WorkingDirectory=/opt/upbchain-docencia
+ExecStart=/opt/upbchain-docencia/venv/bin/python -B -m scripts.servir_docencia --datos /var/lib/upbchain-docencia --puerto 8082
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+BindReadOnlyPaths=/var/lib/upbchain-docencia
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
