@@ -464,10 +464,12 @@ class ChainStore:
                 "submitted_at, ots_bytes, status, attempts) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (block_index, block_hash, calendar, submitted_at, ots_bytes, status, attempts))
 
-    def anchors(self, from_block: int = 0, include_orphaned: bool = False) -> List[dict]:
-        """Filas de ``anchors`` con ``block_index >= from_block``, por altura y calendario."""
+    def anchors(self, from_block: int = 0, include_orphaned: bool = False, *,
+                exact: bool = False) -> List[dict]:
+        """Filas a partir de una altura o solo de esa altura si ``exact`` es verdadero."""
+        operador = "=" if exact else ">="
         sql = ("SELECT block_index, block_hash, calendar, submitted_at, ots_bytes, status, attempts "
-               "FROM anchors WHERE block_index >= ?")
+               f"FROM anchors WHERE block_index {operador} ?")
         if not include_orphaned:
             sql += " AND status != 'orphaned'"
         rows = self._query(sql + " ORDER BY block_index, calendar", (from_block,))

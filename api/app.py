@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field, FiniteFloat, StrictInt
 from config import ConfigError, Settings, load_settings, configure_logging
 from api.metrics import EventCounters, CONTENT_TYPE as METRICS_CONTENT_TYPE, build_registry, render as render_metrics
 from blockchain.anchoring import AnchorService, quien_ancla, responsable_pbft
+from blockchain.anchor_verification import cargar_referencia, verificar_ots
 from blockchain.core.chain import Blockchain
 from blockchain.core.limits import check_tx_size
 from blockchain.core.merkle import MerkleTree, leaf_hash
@@ -2066,17 +2067,37 @@ async def list_anchors(from_block: int = 0, include_orphaned: bool = False,
             "role": node.settings.anchor_role, "anchors": lista}
 
 
-@router.get("/anchors/{block_index}.ots")
-async def download_anchor(block_index: int, node: NodeState = Depends(get_node)):
-    """Descarga el .ots del bloque anclado (verificar con el cliente oficial ``ots``)."""
+def _prueba_anclaje(node: NodeState, block_index: int) -> tuple[str, bytes]:
+    """Lee el hash canónico y su recibo desde una sola vista de la cadena."""
     bc = node.blockchain
-    if node.anchors is None or not 0 <= block_index <= bc.height:
-        raise HTTPException(404, "Sin anclaje para ese bloque")
-    ots = node.anchors.ots_de_bloque(block_index, bc.chain[block_index].hash)
+    with bc._lock:
+        if node.anchors is None or not 0 <= block_index <= bc.height:
+            raise HTTPException(404, "Sin anclaje para ese bloque")
+        block_hash = bc.chain[block_index].hash
+        ots = node.anchors.ots_de_bloque(block_index, block_hash)
     if ots is None:
         raise HTTPException(404, "Sin anclaje para ese bloque")
+    return block_hash, ots
+
+
+@router.get("/anchors/{block_index}.ots")
+def download_anchor(block_index: int, node: NodeState = Depends(get_node)):
+    """Descarga el .ots del bloque anclado."""
+    _, ots = _prueba_anclaje(node, block_index)
     return Response(ots, media_type="application/octet-stream", headers={
         "Content-Disposition": f'attachment; filename="bloque-{block_index}.ots"'})
+
+
+@router.get("/anchors/{block_index}/bitcoin")
+def verify_anchor(block_index: int, node: NodeState = Depends(get_node)):
+    """Comprueba el recibo contra cabeceras Bitcoin locales, sin consultar la red."""
+    block_hash, ots = _prueba_anclaje(node, block_index)
+    try:
+        ruta = node.settings.bitcoin_reference_file
+        referencia = cargar_referencia(Path(ruta)) if ruta else {}
+    except (OSError, ValueError):
+        referencia = {}
+    return {"block_hash": block_hash, **verificar_ots(ots, block_hash, referencia)}
 
 
 @router.get("/kiosco", response_class=HTMLResponse)

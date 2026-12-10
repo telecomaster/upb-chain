@@ -28,9 +28,12 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
 - [x] **Transferencias: código y regresiones.** Se verifica el formato del destino y la billetera muestra destino, importe, comisión y red antes de firmar. El dominio firmado y la altura de activación se comprueban al validar y sincronizar. El historial anterior conserva sus firmas y hashes.
 - [x] **Parámetros de activación de transferencias en el laboratorio.** La red académica conserva el dominio firmado `upb:pbft` desde la altura 3 y la red docente independiente usa `upb-lab-docencia:pow` desde la altura 2. Conservar estos valores al reiniciar o añadir réplicas. Véase el procedimiento para otras redes en `docs/contratos.md`.
 - [x] **Dashboard.** La tabla de bloques, el QR de credenciales y los resultados de simulaciones construyen elementos del DOM y muestran texto. Las pruebas recorren las tres vistas.
-- [ ] **Anclaje OpenTimestamps.** Restringir calendarios y redirecciones a destinos HTTPS autorizados y verificar la prueba antes de presentar un anclaje como confirmado en Bitcoin.
+- [x] **Anclaje OpenTimestamps.** Restringir calendarios y redirecciones a destinos HTTPS autorizados y verificar la prueba antes de presentar un anclaje como confirmado en Bitcoin.
   - [x] La entrega y la actualización de recibos usan las bases HTTPS de `ANCHOR_CALENDARS`. Las redirecciones deben conservar la operación y su ruta en una base autorizada. Los recibos de calendarios retirados siguen disponibles para descarga (#15).
   - [x] El kiosco y la CLI distinguen una prueba actualizada por el calendario de su verificación en Bitcoin.
+  - [x] La API y la CLI comprueban el digest y la raíz Merkle contra una cabecera Bitcoin
+    de confianza (#5). Se validó sin red el recibo de ejemplo de la altura 358391.
+    La institución proporciona las cabeceras que acepta para los anclajes de su cadena.
 - [ ] **Carga y actualización.** Acotar el trabajo concurrente de simulación y analítica, medir la latencia de confirmación bajo carga sostenida en LAN y fijar dependencias reproducibles.
   - [x] **Arnés local de latencia de confirmación.** `scripts/experiments/latencia_confirmacion.py`
     usa las rutas de admisión, minado y confirmación de un nodo PoW aislado con votos sintéticos

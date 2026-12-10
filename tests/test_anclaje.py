@@ -411,6 +411,32 @@ def test_actualizar_sin_atestacion_bitcoin_sigue_pendiente(tmp_path, monkeypatch
     assert bc.store.anchors()[0]["status"] == "pending"
 
 
+def test_actualizar_ignora_el_tag_bitcoin_dentro_de_una_operacion(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
+    bc, _ = _bloque_pendiente(tmp_path, RESP_A)
+    prueba = b"\xf0\x08" + TAG_BITCOIN + RESP_A
+    try:
+        assert actualizar_pendientes(bc.store, lambda u, c: prueba) == 0
+        assert bc.store.anchors()[0]["ots_bytes"] == RESP_A
+    finally:
+        bc.close()
+
+
+def test_actualizar_conserva_una_bifurcacion_del_calendario(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANCHOR_CALENDARS", CAL_A)
+    otra = RESP_A.replace(b"cal-a", b"cal-b")
+    bc, digest = _bloque_pendiente(tmp_path, b"\xff" + RESP_A + otra)
+    completada = b"\x00" + TAG_BITCOIN + b"\x01\x2a"
+    respuesta = b"\xff" + completada + RESP_A
+    try:
+        assert actualizar_pendientes(bc.store, lambda u, c: respuesta) == 1
+        recibo = bc.store.anchors()[0]["ots_bytes"]
+        assert recibo == b"\xff" + completada + b"\xff" + RESP_A + otra
+        assert len(pendientes(recibo, bytes.fromhex(digest))) == 2
+    finally:
+        bc.close()
+
+
 # ── Una sola réplica ancla cada bloque (P2-anclaje) ───────────────────────────
 
 def test_pbft_una_sola_replica_ancla_cada_bloque():

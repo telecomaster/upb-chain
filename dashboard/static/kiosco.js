@@ -234,9 +234,16 @@ async function verificar(id) {
   try {
     const anc = await getJson('/anchors?from_block=' + st.block_index, signal);
     const a = anc?.anchors?.[0];
-    if (!a) return;
-    const texto = a.status === 'upgraded' ? 'Prueba actualizada por el calendario. Verificación en Bitcoin pendiente'
-      : a.status === 'failed' ? 'falló el anclaje' : 'Prueba pendiente de actualización por el calendario';
+    if (!a || signal.aborted) return;
+    let texto = 'falló el anclaje';
+    if (a.status !== 'failed') {
+      const bitcoin = await getJson('/anchors/' + a.block_index + '/bitcoin', signal);
+      if (bitcoin.block_hash !== a.block_hash) throw new Error('Cambió el bloque del anclaje');
+      texto = bitcoin.status === 'verified'
+        ? 'Anclaje verificado por el nodo con su referencia Bitcoin (altura Bitcoin ' + bitcoin.height + ')'
+        : bitcoin.status === 'pending' ? 'Prueba pendiente de actualización por el calendario'
+        : 'Prueba no verificable con la referencia Bitcoin del nodo';
+    }
     textoAnclaje = texto + ' (bloque ' + a.block_index + ')';
   } catch {
     textoAnclaje = 'No se pudo consultar el anclaje en Bitcoin.';

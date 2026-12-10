@@ -101,9 +101,11 @@ async function preparar(caso, conSubtle = true) {
   const respuesta = (valor, status = 200) => ({ ok: status === 200, status, json: async () => valor });
   globalThis.fetch = async (url, { signal }) => {
     solicitudes.push(url);
-    assert.ok(Object.hasOwn(respuestas, url), url);
     const bloqueo = peticiones.get(url);
-    if (!bloqueo) return respuesta(respuestas[url]);
+    if (!bloqueo) {
+      assert.ok(Object.hasOwn(respuestas, url), url);
+      return respuesta(respuestas[url]);
+    }
     peticiones.delete(url);
     bloqueo.inicio.resolver(signal);
     return bloqueo.fin.promesa;
@@ -397,14 +399,31 @@ test('un fallo de anclaje conserva la prueba local y permite volver a consultar'
   assert.match(motivo.textContent, /No se pudo consultar el anclaje en Bitcoin/u);
 
   const reintento = kiosco.diferir(rutaAnclas(a.id));
+  const bitcoin = kiosco.diferir('/anchors/1/bitcoin');
   kiosco.seleccionar(a.id);
   await reintento.inicio;
-  reintento.liberar({ anchors: [{ status: 'upgraded', block_index: 1 }] });
+  reintento.liberar({ anchors: [{ status: 'upgraded', block_index: 1, block_hash: 'aa' }] });
+  await bitcoin.inicio;
+  bitcoin.liberar({ status: 'unverifiable', block_hash: 'aa' });
   await siguienteTurno();
   kiosco.comprobar(a.id);
-  assert.match(motivo.textContent, /Prueba actualizada por el calendario.*Verificación en Bitcoin pendiente \(bloque 1\)/u);
-  assert.doesNotMatch(motivo.textContent, /Anclada en Bitcoin: confirmada/u);
+  assert.match(motivo.textContent, /Prueba no verificable con la referencia Bitcoin del nodo \(bloque 1\)/u);
+  assert.doesNotMatch(motivo.textContent, /Anclaje verificado/u);
   assert.doesNotMatch(motivo.textContent, /No se pudo consultar el anclaje en Bitcoin/u);
+});
+
+test('el kiosco atribuye la verificación Bitcoin a la referencia del nodo', async () => {
+  const kiosco = await preparar('ancla-verificada');
+  const ancla = kiosco.diferir(rutaAnclas(a.id));
+  const bitcoin = kiosco.diferir('/anchors/1/bitcoin');
+  kiosco.seleccionar(a.id);
+  await ancla.inicio;
+  ancla.liberar({ anchors: [{ status: 'upgraded', block_index: 1, block_hash: 'aa' }] });
+  await bitcoin.inicio;
+  bitcoin.liberar({ status: 'verified', block_hash: 'aa', height: 358391 });
+  await siguienteTurno();
+  assert.match(kiosco.campo('motivo').textContent,
+    /Anclaje verificado por el nodo con su referencia Bitcoin \(altura Bitcoin 358391\) \(bloque 1\)/u);
 });
 
 test('un fallo de la consulta de prueba informa el error y admite otro intento', async () => {

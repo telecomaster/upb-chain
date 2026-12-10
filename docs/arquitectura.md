@@ -129,22 +129,47 @@ Regla contra anclar historia: un bloque múltiplo de N solo se ancla si está a 
 de la punta y su marca de tiempo tiene menos de un día; así un nodo que sincroniza no sella el
 pasado. Reintentos: hasta 5 envíos por (bloque, calendario), con espera de 60 s x 2^(k-1) tras el
 intento k; agotados, la fila queda `failed` (el kiosco muestra "falló el anclaje").
-`scripts/actualizar_anclajes.py` pide a cada calendario `GET <uri>/timestamp/<commitment>` y, si la
-respuesta trae la atestación de Bitcoin (`0588960d73d71901`), sustituye la pendiente y marca
-`upgraded` (solo probado con transporte falso).
+`scripts/actualizar_anclajes.py` pide a un calendario autorizado `GET <uri>/timestamp/<commitment>`.
+Si la respuesta contiene una atestación de Bitcoin válida en la estructura OTS, sustituye la
+pendiente y marca `upgraded`. Ese estado describe la actualización del recibo.
 
 `GET /anchors?from_block=N` lista los bloques anclados; `GET /anchors/{n}.ots` descarga un `.ots`
 escrito a mano (cabecera mágica + versión 1 + op SHA-256 + digest + respuestas de los calendarios
-separadas por `0xff`). El kiosco muestra el estado del primer anclaje en o después del bloque de la
-credencial. No se implementa la verificación contra Bitcoin: se usa el cliente oficial
-(`pip install opentimestamps-client`):
+separadas por `0xff`). `GET /anchors/{n}/bitcoin` comprueba el recibo del bloque UPB de esa altura
+contra las cabeceras configuradas en `BITCOIN_REFERENCE_FILE`. El kiosco consulta el primer anclaje
+en o después del bloque de la credencial e indica qué bloque UPB se comprobó. El resultado Bitcoin
+se atribuye al nodo. La comprobación Merkle de la credencial se ejecuta por separado en el navegador.
 
-    ots upgrade bloque-100.ots                     # tras unas horas: trae la prueba de Bitcoin
-    ots verify -d <hash del bloque en hex> bloque-100.ots
+Para preparar la referencia, el operador obtiene de un Bitcoin Core sincronizado y de confianza
+el hash de cadena activa con `bitcoin-cli getblockhash ALTURA` y la cabecera serializada de 80 bytes
+con `bitcoin-cli getblockheader HASH false`. En el archivo JSON local, guardar una lista de entradas
+con `height` como entero, `hash` en el orden hexadecimal que devuelve Bitcoin Core y `header` como
+hexadecimal de 160 caracteres, ambos en minúscula. Usar alturas con la profundidad de confirmación
+adoptada por el operador y mantener el archivo al día si cambia la cadena de confianza.
 
-Sin archivo original: se pasa el digest con `-d`. **Estado de la prueba:** el formato y el flujo
-se comprueban en `tests/test_anclaje.py` con un calendario simulado; no se ha probado contra los
-calendarios reales en CI ni se ha confirmado con `ots verify`; eso lo hace el dueño del nodo.
+La verificación compara el digest original con el hash UPB esperado, ejecuta las operaciones OTS
+y exige que una atestación Bitcoin termine en la raíz Merkle de la cabecera fijada para esa altura.
+Antes de usar la raíz comprueba el doble SHA-256 de la cabecera contra su hash fijado. La pertenencia
+de esa cabecera a la cadena Bitcoin y su profundidad de confirmación provienen de la referencia del
+operador. El verificador funciona sin red ni conexión RPC. Admite las operaciones OTS SHA-256,
+RIPEMD-160, append, prepend, reverse y hexlify. Un recibo con una operación no soportada queda sin
+verificar.
+
+Con el entorno virtual activo y el archivo `.ots` descargado, ejecutar desde la raíz del repositorio:
+
+```bash
+python -m scripts.verificar_anclaje bloque-100.ots --digest HASH_UPB --referencia bitcoin.json
+```
+
+La CLI devuelve `verified` con altura y hash Bitcoin (código 0), `pending` si el recibo solo
+contiene atestaciones pendientes (código 3), o `unverifiable` si la prueba es ilegible, tiene
+otro digest o no encuentra una referencia coincidente (código 1). Para una comprobación con el
+cliente oficial y un Bitcoin Core sincronizado se puede usar `ots verify -d HASH_UPB bloque-100.ots`.
+
+La prueba sin red usa el [recibo de ejemplo oficial de OpenTimestamps](https://github.com/opentimestamps/opentimestamps-client/blob/f3a9e92e4dcb89ed93396d71ec808b3290a438c4/examples/hello-world.txt.ots)
+y la [cabecera del bloque Bitcoin 358391](https://blockstream.info/block/000000000000000003e892881a8cdcdc117c06d444057c98b6f04a9ee75a2319).
+Las pruebas de la API también usan cabeceras sintéticas para una cadena UPB temporal y un calendario
+simulado para comprobar el envío y la actualización.
 
 ### 2.5 Almacenamiento en SQLite, índices y fotos de estado (P2-4)
 

@@ -8,7 +8,8 @@ a los calendarios el **hash del bloque como 32 bytes** (el hash ya es un SHA-256
 se usa tal cual como "hash del archivo" del formato OTS). No hay archivo original: para
 verificar con el cliente oficial se pasa el digest directamente (ver docs/arquitectura.md).
 
-Formato .ots escrito a mano (solo escritura; no se verifica contra Bitcoin aquí).
+Formato .ots escrito a mano. La verificación con una referencia Bitcoin local está
+en ``blockchain/anchor_verification.py``.
 Especificación: https://github.com/opentimestamps/python-opentimestamps
 (``opentimestamps/core/timestamp.py`` y ``notary.py``) y https://opentimestamps.org.
 
@@ -19,7 +20,9 @@ Especificación: https://github.com/opentimestamps/python-opentimestamps
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import threading
 import time
 import urllib.request
@@ -43,6 +46,8 @@ MAX_EDAD_BLOQUE = 86_400  # no se ancla un bloque de más de un día (historia a
 TAG_BITCOIN = bytes.fromhex("0588960d73d71901")   # atestación de Bitcoin
 TAG_PENDING = bytes.fromhex("83dfe30d2ef90c8e")   # atestación pendiente en un calendario
 MAX_RESPUESTA = 10_000    # un timestamp pendiente pesa unas decenas de bytes
+MAX_PRUEBA_OTS = 100_000  # incluye las ramas de todos los calendarios
+MAX_MENSAJE_OTS = 4096    # límite de operaciones del formato
 
 Transport = Callable[[str, bytes], bytes]   # (url del calendario, digest) -> timestamp serializado
 
@@ -59,11 +64,14 @@ def construir_ots(digest: bytes, timestamps: Sequence[bytes]) -> bytes:
     """Arma un .ots válido con la respuesta de uno o más calendarios (una rama por calendario)."""
     if len(digest) != 32 or not timestamps:
         raise ValueError("se necesita un digest de 32 bytes y al menos un timestamp")
-    cuerpo = b""
-    for i, ts in enumerate(timestamps):
-        if i < len(timestamps) - 1:
-            cuerpo += bytes([TAG_FORK])
-        cuerpo += ts
+    ramas = []
+    for ts in timestamps[:-1]:
+        try:
+            ramas.append(_rama_no_final(ts, digest))
+        except ValueError:
+            # Los recibos antiguos ilegibles siguen disponibles para descargar.
+            ramas.append(bytes([TAG_FORK]) + ts)
+    cuerpo = b"".join(ramas) + timestamps[-1]
     return MAGIC + bytes([VERSION, OP_SHA256]) + digest + cuerpo
 
 
@@ -106,8 +114,6 @@ def _peticion_calendario(calendar: str, ruta: str, calendars: Optional[Sequence[
     req = urllib.request.Request(base + ruta, data=data, headers=headers)
     opener = urllib.request.build_opener(_RedireccionCalendario(bases, ruta))
     with opener.open(req, timeout=timeout) as respuesta:
-        if data is None:
-            return respuesta.read(MAX_RESPUESTA)
         cuerpo = respuesta.read(MAX_RESPUESTA + 1)
     if not cuerpo or len(cuerpo) > MAX_RESPUESTA:
         raise ValueError("respuesta del calendario vacía o demasiado grande")
@@ -254,23 +260,27 @@ class AnchorService:
 
     def ots_de_bloque(self, index: int, block_hash: str) -> Optional[bytes]:
         """.ots del bloque (con todas las ramas de calendarios que respondieron) o None."""
-        ramas = [f["ots_bytes"] for f in self.store.anchors(index)
-                 if f["block_index"] == index and f["block_hash"] == block_hash
+        ramas = [f["ots_bytes"] for f in self.store.anchors(index, exact=True)
+                 if f["block_hash"] == block_hash
                  and f["ots_bytes"] and f["status"] in ("pending", "upgraded")]
         return construir_ots(digest_de_bloque(block_hash), ramas) if ramas else None
 
 
-# ── Mejora de pendiente a confirmada (``scripts/actualizar_anclajes.py``) ─────
+# ── Lectura de pruebas y actualización por calendario ───────────────────────
 
 def _varuint(b: bytes, pos: int):
-    n, shift = 0, 0
-    while True:
+    n = 0
+    for shift in range(0, 35, 7):
+        if pos == len(b):
+            raise ValueError("entero OTS truncado")
         byte = b[pos]
         pos += 1
         n |= (byte & 0x7F) << shift
         if not byte & 0x80:
+            if n > 0xFFFFFFFF:
+                raise ValueError("entero OTS fuera de rango")
             return n, pos
-        shift += 7
+    raise ValueError("entero OTS fuera de rango")
 
 
 def _varbytes(b: bytes, pos: int):
@@ -280,39 +290,89 @@ def _varbytes(b: bytes, pos: int):
     return b[pos:pos + n], pos + n
 
 
+def atestaciones(ts: bytes, msg: bytes, inicios_raiz: Optional[List[int]] = None):
+    """Recorre el árbol OTS y entrega el mensaje calculado en cada atestación."""
+    if len(ts) > MAX_PRUEBA_OTS:
+        raise ValueError("prueba OTS demasiado grande")
+    ramas = [(msg, True)]
+    pos = 0
+    while ramas:
+        m, raiz = ramas.pop()
+        inicio = pos
+        if raiz and inicios_raiz is not None:
+            inicios_raiz.append(pos)
+        if ts[pos:pos + 1] == bytes([TAG_FORK]):
+            ramas.append((m, raiz))
+            pos += 1
+        if pos >= len(ts):
+            raise ValueError("timestamp truncado")
+        tag = ts[pos]
+        pos += 1
+        if tag == 0x00:
+            tipo = ts[pos:pos + 8]
+            if len(tipo) != 8:
+                raise ValueError("etiqueta de atestación OTS truncada")
+            carga, pos = _varbytes(ts, pos + 8)
+            if len(carga) > 8192:
+                raise ValueError("atestación OTS inválida")
+            yield inicio, pos, m, tipo, carga
+            continue
+        if tag == OP_SHA256:
+            resultado = hashlib.sha256(m).digest()
+        elif tag == 0x03:
+            resultado = hashlib.new("ripemd160", m).digest()
+        elif tag in (0xF0, 0xF1):
+            arg, pos = _varbytes(ts, pos)
+            if not arg:
+                raise ValueError("argumento OTS vacío")
+            resultado = m + arg if tag == 0xF0 else arg + m
+        elif tag == 0xF2:
+            resultado = m[::-1]
+        elif tag == 0xF3:
+            resultado = m.hex().encode("ascii")
+        else:
+            raise ValueError(f"operación OTS no soportada: {tag:#x}")
+        if len(resultado) > MAX_MENSAJE_OTS:
+            raise ValueError("mensaje OTS demasiado grande")
+        ramas.append((resultado, False))
+    if pos != len(ts):
+        raise ValueError("datos adicionales tras el timestamp")
+
+
+def _rama_no_final(ts: bytes, msg: bytes) -> bytes:
+    """Marca el último elemento raíz como bifurcación para añadir otra rama."""
+    inicios: List[int] = []
+    for _ in atestaciones(ts, msg, inicios):
+        pass
+    ultimo = inicios[-1]
+    return ts[:ultimo] + bytes([TAG_FORK]) + ts[ultimo:]
+
+
 def pendientes(ts: bytes, msg: bytes) -> List[tuple]:
     """Atestaciones pendientes de un timestamp serializado que parte del mensaje ``msg``.
 
     Devuelve ``(inicio, fin, commitment, uri)``: el rango de bytes de la atestación y el mensaje
     (resultado de aplicar las operaciones al digest) que hay que pedir al calendario.
-    Solo entiende append/prepend/sha256/fork (lo que emiten los calendarios); otra op -> ValueError.
     """
-    import hashlib
     out: List[tuple] = []
-
-    def timestamp(pos: int, m: bytes) -> int:
-        while ts[pos] == TAG_FORK:
-            pos = item(pos + 1, m)
-        return item(pos, m)
-
-    def item(pos: int, m: bytes) -> int:
-        tag = ts[pos]
-        if tag == 0x00:
-            tipo, p = ts[pos + 1:pos + 9], pos + 9
-            carga, fin = _varbytes(ts, p)
-            if tipo == TAG_PENDING:
-                uri, _ = _varbytes(carga, 0)
-                out.append((pos, fin, m, uri.decode("utf-8")))
-            return fin
-        if tag in (0xF0, 0xF1):
-            arg, p = _varbytes(ts, pos + 1)
-            return timestamp(p, m + arg if tag == 0xF0 else arg + m)
-        if tag == OP_SHA256:
-            return timestamp(pos + 1, hashlib.sha256(m).digest())
-        raise ValueError(f"operación OTS no soportada: {tag:#x}")
-
-    timestamp(0, msg)
+    for inicio, fin, m, tipo, carga in atestaciones(ts, msg):
+        if tipo == TAG_PENDING:
+            out.append((inicio, fin, m, uri_pendiente(carga)))
     return out
+
+
+def uri_pendiente(carga: bytes) -> str:
+    uri, fin = _varbytes(carga, 0)
+    if fin != len(carga) or not re.fullmatch(rb"[A-Za-z0-9._/:-]{1,1000}", uri):
+        raise ValueError("URI OTS inválida")
+    return uri.decode("ascii")
+
+
+def altura_bitcoin(carga: bytes) -> int:
+    altura, fin = _varuint(carga, 0)
+    if fin != len(carga):
+        raise ValueError("altura Bitcoin inválida")
+    return altura
 
 
 def actualizar_pendientes(store, fetch: Optional[Callable[[str, str], bytes]] = None, *,
@@ -333,7 +393,7 @@ def actualizar_pendientes(store, fetch: Optional[Callable[[str, str], bytes]] = 
             if base_calendario(f["calendar"]) not in bases:
                 continue
             lista = pendientes(ots, digest_de_bloque(f["block_hash"]))
-        except (ValueError, IndexError) as e:
+        except ValueError as e:
             logger.warning(f"Anclaje: timestamp ilegible del bloque {f['block_index']}: {e}")
             continue
         for inicio, fin, commitment, uri in reversed(lista):
@@ -342,10 +402,15 @@ def actualizar_pendientes(store, fetch: Optional[Callable[[str, str], bytes]] = 
                 if base not in bases:
                     continue
                 resp = fetch(base, commitment.hex())
+                alturas = [altura_bitcoin(carga)
+                           for _, _, _, tipo, carga in atestaciones(resp, commitment)
+                           if tipo == TAG_BITCOIN]
+                if alturas and ots[inicio] == TAG_FORK:
+                    resp = _rama_no_final(resp, commitment)
             except Exception as e:
                 logger.info("Anclaje: prueba pendiente no disponible (%s)", type(e).__name__)
                 continue
-            if TAG_BITCOIN in resp:
+            if alturas:
                 ots = ots[:inicio] + resp + ots[fin:]
                 bitcoin = True
         if bitcoin:

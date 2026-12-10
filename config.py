@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     anchor_role: str = "auto"
     anchor_calendars: Annotated[List[str], NoDecode] = [
         "https://a.pool.opentimestamps.org", "https://b.pool.opentimestamps.org"]
+    bitcoin_reference_file: str = ""  # JSON local de cabeceras Bitcoin de confianza
     log_level: str = "INFO"
     # Llave privada de la autoridad UPB (P0-6). Archivo local, ignorado por git.
     authority_key_file: str = "data/keys/authority.json"
