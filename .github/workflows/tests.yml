@@ -22,4 +22,14 @@ jobs:
       - run: >-
           python -m pip install --require-hashes --only-binary=:all:
           -r requirements/linux-x86_64-py${{ matrix.python-version }}.txt
+      - name: Preparar Nginx para las pruebas de loopback
+        if: matrix.python-version == '3.11'
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -qq
+          apt-get download nginx
+          dpkg-deb --extract ./nginx_*.deb nginx-pruebas
+          nginx_bin="$RUNNER_TEMP/nginx-pruebas/usr/sbin/nginx"
+          "$nginx_bin" -v
+          echo "NGINX_BIN=$nginx_bin" >> "$GITHUB_ENV"
       - run: python -m pytest tests -q
