@@ -320,6 +320,9 @@ réplicas se reconectan solas y recuperan los bloques que faltan.
 
 **503 en emisores o `tokens/mint`.** La réplica no tiene `AUTHORITY_KEY_FILE` (solo `node_1`, y solo
 si se pasó `--autoridad-llave`). Las demás réplicas lo devuelven por diseño.
+Para registrar el primer emisor con la autoridad bajo custodia, se puede firmar
+el alta sin conexión y enviar la transacción firmada a una réplica. Véase la
+[guía del primer emisor](primer_emisor.md).
 
 **Después de reiniciar la Pi no arranca nada.** `systemctl is-enabled upbchain-node_1` debe decir
 `enabled`; si el servicio falla al arrancar antes de que haya red, `Restart=on-failure` lo reintenta
