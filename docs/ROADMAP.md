@@ -85,6 +85,10 @@ esperado y 92,20 % de cobertura. El sistema funciona en laptop y en los dos equi
   - [x] **Respaldo en caliente (#21).** `python scripts/exportar_cadena.py DATA_DIR --respaldo-sqlite DESTINO`
     guarda una copia completa, incluidos los certificados PBFT. Para restaurarla, instalarla como
     `chain.db` en un directorio vacío y abrirla con la misma configuración y `REVALIDATE_ON_START=full`.
+  - [x] **Verificación aislada de un respaldo operativo (#54).** La CLI coteja el
+    manifiesto y el punto de control de confianza, reproduce la cadena PBFT y
+    verifica los certificados, las inclusiones Merkle y el estado de una credencial.
+    Véase la [guía de verificación](verificar_respaldo_pbft.md).
 
 **Decisión operativa pendiente.** La universidad debe definir si acepta una pausa de confirmaciones durante la caída de una Pi. Con dos réplicas por equipo, esa caída deja dos votos y el quórum exige tres. Si se exige continuidad ante la pérdida de cualquier equipo, distribuir las cuatro réplicas en cuatro equipos independientes y verificar el servicio durante una caída controlada.
 
