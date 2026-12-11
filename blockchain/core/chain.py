@@ -961,10 +961,10 @@ class Blockchain:
                 rows.append(row)
             return rows
 
-    def get_stats(self) -> dict:
+    def get_stats(self, *, include_difficulty: bool = False) -> dict:
         with self._lock:
             tip = self.last_block
-            return {
+            stats = {
                 "height": self.height,
                 "total_blocks": len(self.chain),
                 # El conjunto incluye None por la única TX del génesis, que no tiene ID.
@@ -973,6 +973,9 @@ class Blockchain:
                 "last_block_hash": tip.hash,
                 "last_block_time": tip.header.timestamp,
             }
+            if include_difficulty:
+                stats["difficulty_bits"] = self._calculate_difficulty()
+            return stats
 
     # ── Nuevos métodos de consulta ────────────────────────────────────────────
 

@@ -895,11 +895,11 @@ async def health(node: NodeState = Depends(get_node)):
 
 @router.get("/stats")
 async def stats(node: NodeState = Depends(get_node)):
-    chain_stats = await asyncio.to_thread(node.blockchain.get_stats)
+    chain_stats = await asyncio.to_thread(node.blockchain.get_stats, include_difficulty=True)
     network_stats = node.p2p.get_network_stats()
     # Dificultad del próximo bloque, en bits (P2-5).
     pow_stats = {**node.pow_engine.get_mining_stats(),
-                 "difficulty_bits": node.blockchain._calculate_difficulty()}
+                 "difficulty_bits": chain_stats.pop("difficulty_bits")}
     threat = node.security_monitor.get_threat_summary()
     return {
         "chain": chain_stats,

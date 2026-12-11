@@ -1,6 +1,9 @@
-"""El total de /stats sigue la cadena canónica sin recorrer el historial en cada lectura."""
+"""Las estadísticas HTTP reflejan una sola vista de la cadena canónica."""
+import asyncio
 import sqlite3
+import time
 from contextlib import asynccontextmanager
+from threading import Event
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -115,3 +118,60 @@ async def test_stats_cuenta_transacciones_canonicas_sin_recorrer_el_historial(tm
             await _comprobar(cliente, cadena, recorridos, altura=2, total=3, pendientes=3)
 
     assert not recorridos, f"GET /stats recorrió el historial: {recorridos}"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_stats_informa_dificultad_de_la_misma_punta_durante_reajuste(tmp_path, monkeypatch):
+    async with _nodo(tmp_path, "reajuste") as (cliente, cadena):
+        inicio = time.time() - 15
+        monkeypatch.setattr(cadena, "_next_block_timestamp", lambda: inicio + cadena.height)
+        for _ in range(9):
+            await _admitir_voto(cliente)
+            await _confirmar(cliente, 1)
+        await _admitir_voto(cliente)
+
+        anterior = (9, cadena.last_block.hash, 1)
+
+        def vista(respuesta):
+            assert respuesta.status_code == 200, respuesta.text
+            datos = respuesta.json()
+            assert "difficulty_bits" not in datos["chain"]
+            return (
+                datos["chain"]["height"],
+                datos["chain"]["last_block_hash"],
+                datos["mining"]["difficulty_bits"],
+            )
+
+        assert vista(await cliente.get("/stats")) == anterior
+
+        bucle = asyncio.get_running_loop()
+        consulta_iniciada = asyncio.Event()
+        vista_leida = asyncio.Event()
+        continuar = Event()
+        get_stats = cadena.get_stats
+
+        def leer_y_esperar(*args, **kwargs):
+            bucle.call_soon_threadsafe(consulta_iniciada.set)
+            datos = get_stats(*args, **kwargs)
+            bucle.call_soon_threadsafe(vista_leida.set)
+            assert continuar.wait(timeout=10), "No se liberó la consulta de estadísticas"
+            return datos
+
+        with monkeypatch.context() as parche:
+            parche.setattr(cadena, "get_stats", leer_y_esperar)
+            consulta = asyncio.create_task(cliente.get("/stats"))
+            try:
+                with cadena._lock:
+                    await asyncio.wait_for(consulta_iniciada.wait(), timeout=5)
+                    salud = await asyncio.wait_for(cliente.get("/health"), timeout=5)
+                    assert salud.status_code == 200, salud.text
+                    assert not vista_leida.is_set()
+                await asyncio.wait_for(vista_leida.wait(), timeout=5)
+                await _confirmar(cliente, 1)
+            finally:
+                continuar.set()
+                durante = await consulta
+
+        assert vista(durante) == anterior
+        assert vista(await cliente.get("/stats")) == (10, cadena.last_block.hash, 3)

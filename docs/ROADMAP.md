@@ -384,6 +384,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Consulta de bloque por hash.** El explorador consulta SQLite fuera del ciclo de la
     API. La ruta de salud sigue disponible durante la espera y el hash se coteja con la rama canónica.
 - [x] **P2-5** Dificultad por bits y elección de cadena por trabajo acumulado.
+  - [x] **Dificultad en `/stats` (#41).** La altura, el hash de punta y la dificultad del
+    próximo bloque se leen juntos fuera del ciclo de la API, incluso durante un reajuste PoW.
   - [x] **Consulta de trabajo en PBFT.** Cada bloque de la cadena validada aporta una unidad
     porque su dificultad es cero. El nodo obtiene el total sin recorrer el historial.
 - [x] **P2-6** Conexiones persistentes con TLS mutuo y lista blanca de nodos. Hecho: una conexión larga por par y canal (`ctl`/`pbft`) con reconexión con backoff; `P2P_TLS=on` (TLS 1.3, `CERT_REQUIRED` en ambos lados, identidad = CN) con CA privada (`scripts/crear_ca.py`, `scripts/emitir_cert_nodo.py`, `security/pki.py`) y `P2P_ALLOWLIST` (en pbft, por defecto los ids de las réplicas; sin TLS solo avisa). Sin CRL. Ver `docs/arquitectura.md` §4.8 y README.

@@ -218,6 +218,9 @@ def test_caso_normal_4_replicas_consenso_api_metricas_y_eventos(red, capsys):
         assert bc.get_transaction(tx_id) is not None
         assert bc.check_certificate(bc.last_block, bc.certificates[1]) == (True, "OK")
     c = red.clientes["r2"]
+    estadisticas = c.get("/stats")
+    assert estadisticas.status_code == 200
+    assert estadisticas.json()["mining"]["difficulty_bits"] == 0
     estado = c.get("/consensus").json()
     assert estado["mode"] == "pbft" and estado["view"] == 0 and estado["primary"] == "r0"
     assert estado["last_committed_seq"] == 1 and (estado["n"], estado["f"]) == (4, 1)
