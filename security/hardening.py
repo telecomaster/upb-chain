@@ -127,11 +127,11 @@ HARDENING_CHECKS: List[HardeningCheck] = [
         category=HardeningCategory.NETWORK,
         title="Lista blanca de peers P2P con mTLS",
         description=(
-            "P2P_ALLOWLIST con los CN de los nodos UPB y P2P_TLS=on: sin TLS la lista "
-            "blanca solo avisa; con mTLS rechaza identidades desconocidas (Sybil/Eclipse)."
+            "Con P2P_TLS=on, el nodo comprueba el CN del par contra P2P_ALLOWLIST "
+            "o, en PBFT, contra los identificadores del manifiesto de réplicas."
         ),
         severity="MEDIUM",
-        check_command="grep -n 'P2P_ALLOWLIST|P2P_TLS' .env",
+        check_command="grep -nE '^(P2P_ALLOWLIST|P2P_TLS|PBFT_REPLICAS_FILE)=' .env",
         remediation=(
             "Definir P2P_ALLOWLIST y P2P_TLS=on (certificados con scripts/emitir_cert_nodo.py)."
         ),
@@ -501,9 +501,10 @@ class HardeningAuditor:
     garantiza compatibilidad con Windows y Linux.
     """
 
-    def __init__(self, settings=None) -> None:
+    def __init__(self, settings=None, *, has_peer_allowlist: Optional[bool] = None) -> None:
         # Sin ``settings`` (scripts) NET-005 lee el entorno con load_settings().
         self._settings = settings
+        self._has_peer_allowlist = has_peer_allowlist
         self.checks: List[HardeningCheck] = HARDENING_CHECKS
         self._last_audit: Optional[dict] = None
 
@@ -652,12 +653,15 @@ class HardeningAuditor:
         cat = check.category
         cid = check.id
 
-        # NET-005 se evalúa con la configuración real (P2P_ALLOWLIST / P2P_TLS)
+        # El nodo informa si aplica una lista. El auditor independiente usa su configuración.
         if cid == "NET-005":
             try:
                 from config import load_settings
                 s = self._settings or load_settings()
-                return "PASS" if (s.p2p_allowlist and s.p2p_tls == "on") else "FAIL"
+                tiene_lista = self._has_peer_allowlist
+                if tiene_lista is None:
+                    tiene_lista = bool(s.p2p_allowlist)
+                return "PASS" if tiene_lista and s.p2p_tls == "on" else "FAIL"
             except Exception:
                 return "MANUAL"
 

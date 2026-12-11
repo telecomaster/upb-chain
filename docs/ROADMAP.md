@@ -389,6 +389,8 @@ Flujos de trabajo y orden de dependencias:
   - [x] **Consulta de trabajo en PBFT.** Cada bloque de la cadena validada aporta una unidad
     porque su dificultad es cero. El nodo obtiene el total sin recorrer el historial.
 - [x] **P2-6** Conexiones persistentes con TLS mutuo y lista blanca de nodos. Hecho: una conexión larga por par y canal (`ctl`/`pbft`) con reconexión con backoff; `P2P_TLS=on` (TLS 1.3, `CERT_REQUIRED` en ambos lados, identidad = CN) con CA privada (`scripts/crear_ca.py`, `scripts/emitir_cert_nodo.py`, `security/pki.py`) y `P2P_ALLOWLIST` (en pbft, por defecto los ids de las réplicas; sin TLS solo avisa). Sin CRL. Ver `docs/arquitectura.md` §4.8 y README.
+  - [x] El informe de seguridad del nodo evalúa NET-005 con la lista de pares efectiva,
+    incluida la que se deriva del manifiesto PBFT (#51).
 - [x] **P2-7** Dashboard en vivo por WebSocket/SSE con progreso de minado (`mine_async_friendly`).
 - [x] **P2-8** Docker Compose con 4 nodos y CI en GitHub Actions.
   - [x] **Dependencias reproducibles en CI.** Las dos versiones de Python de la matriz Linux
