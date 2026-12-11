@@ -22,6 +22,7 @@ import importlib.util
 import logging
 import os
 import re
+import stat
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
@@ -438,13 +439,13 @@ HARDENING_CHECKS: List[HardeningCheck] = [
         ),
         severity="HIGH",
         check_command=(
-            "python3 -c \"import logging; "
-            "h = logging.getLogger('upb_chain.security'); "
-            "print(len(h.handlers), 'handlers configurados')\""
+            "systemctl show upbchain-node_1.service -p StandardOutput -p StandardError; "
+            "journalctl --list-boots"
         ),
         remediation=(
-            "Agregar un FileHandler al logger 'upb_chain.security' apuntando a "
-            "/var/log/upbchain/security.log con nivel WARNING."
+            "Configurar un archivo de log que reciba las alertas desde WARNING "
+            "o verificar que el servicio envíe su salida al journal y que este "
+            "la conserve después de reiniciar."
         ),
     ),
     HardeningCheck(
@@ -763,11 +764,27 @@ class HardeningAuditor:
                     return "PASS" if "alert_callback" in src else "FAIL"
 
             elif cid == "MON-003":
-                sec_logger = logging.getLogger("upb_chain.security")
-                parent     = logging.getLogger("upb_chain")
-                handlers = sec_logger.handlers + parent.handlers + logging.getLogger().handlers
-                has_file = any(isinstance(h, logging.FileHandler) for h in handlers)
-                return "PASS" if has_file else "FAIL"
+                from security.monitor import logger as monitor
+
+                if not monitor.isEnabledFor(logging.WARNING):
+                    return "FAIL"
+                if monitor.filters:
+                    return "MANUAL"
+                actual = monitor
+                while actual is not None:
+                    for handler in actual.handlers:
+                        if not isinstance(handler, logging.FileHandler):
+                            continue
+                        if handler.level > logging.WARNING or handler.filters:
+                            continue
+                        stream = handler.stream
+                        if stream is not None and not stream.closed and stream.writable():
+                            destino = os.fstat(stream.fileno())
+                            if stat.S_ISREG(destino.st_mode) and destino.st_nlink > 0:
+                                return "PASS"
+                    actual = actual.parent if actual.propagate else None
+                # El supervisor puede conservar stderr en un journal persistente.
+                return "MANUAL"
 
             elif cid == "MON-004":
                 return "MANUAL"

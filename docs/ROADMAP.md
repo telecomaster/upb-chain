@@ -284,6 +284,8 @@ Flujos de trabajo y orden de dependencias:
     con los mismos resúmenes que devuelve y agrega sus muestras fuera del bloqueo.
 - [x] **P1-7 Módulos muertos.** Integrar lo útil de `sync.py` en P0-5 y borrarlo; exponer
   `hardening.py` y `eclipse.py` en `/security/*` o eliminarlos.
+  - [x] MON-003 comprueba si las alertas del monitor llegan a un archivo abierto.
+    La persistencia de la salida capturada por journald requiere verificación manual (#53).
 - [x] **P1-8 Almacenamiento a prueba de cortes.** Escritura atómica de `chain.json` (temporal +
   fsync + rename) y respaldo (riesgo R-2, microSD).
 - [x] **P1-9 Endpoints de administración protegidos.** API key o solo-local para minar, peers,
