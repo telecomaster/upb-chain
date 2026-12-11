@@ -8,20 +8,22 @@ import re
 RUTAS = re.compile(
     r"/(?:static/(?:explorador\.html|upb-marca-blanca\.avif|verificador\.css|upb-simbolo\.avif)"
     r"|stats|blocks(?:\?size=20&order=desc|/\d+(?:/certificate)?)?"
-    r"|tx/[a-f0-9]{64}/proof|verify(?:/[a-f0-9]{32}|\?id=[a-fA-F0-9]{32})?)"
+    r"|tx/[a-f0-9]{64}/proof|verify(?:/[a-f0-9]{32}|\?id=[a-fA-F0-9]{32})?"
+    r"|(?P<estado_publico>credentials/verify/[a-f0-9]{32}))"
 )
 
 
 class Explorador(BaseHTTPRequestHandler):
     def do_GET(self):
         ruta = "/verify" if self.path == "/" else self.path
-        if not RUTAS.fullmatch(ruta):
+        coincidencia = RUTAS.fullmatch(ruta)
+        if not coincidencia:
             self.send_error(404)
             return
 
         origen = HTTPConnection("127.0.0.1", 8100, timeout=6)
         try:
-            origen.request("GET", ruta)
+            origen.request("GET", "/public" + ruta if coincidencia["estado_publico"] else ruta)
             respuesta = origen.getresponse()
             contenido = respuesta.read()
         except (OSError, HTTPException):

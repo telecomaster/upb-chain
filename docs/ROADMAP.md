@@ -447,6 +447,8 @@ Flujos de trabajo y orden de dependencias:
   `tests/test_diploma_portatil.py`. [Guía de uso](credenciales_vc.md).
   - [x] La CLI consulta la vigencia del diploma en el sitio que abre el QR. El proxy devuelve
     la proyección pública de verificación, con el ID de la transacción de emisión.
+  - [x] El explorador privado sirve esa misma proyección a la CLI. La prueba verifica un
+    diploma firmado antes y después de la revocación a través del mismo origen (#49).
   - [x] La descarga del diploma firmado consulta el índice de SQLite fuera del ciclo de la API.
     La ruta de salud sigue disponible durante la espera.
 - [x] **Exportación firmada Open Badges 3.0 (P2-3).** La CLI del emisor firma con PyJWT y RS256.
